@@ -46,10 +46,12 @@ struct StructureProbe {
     std::unordered_set<std::string> ootRequired, mmRequired;
     bool mmInitiallyOpen = false;
     const ComboGenProgress* progress = nullptr;
+    std::optional<CwGoal> goal;
+    bool isNativeGoalMet = false;
 
     StructureProbe(const std::string& ootDump, const std::string& mmDump, const OracleFns& oot, const OracleFns& mm,
-                   bool mmStart, const ComboGenProgress* progress = nullptr)
-        : progress(progress) {
+                   bool mmStart, const ComboGenProgress* progress = nullptr, std::optional<CwGoal> goal = std::nullopt)
+        : progress(progress), goal(goal) {
         const auto od = nlohmann::json::parse(ootDump), md = nlohmann::json::parse(mmDump);
         ootOwned = StructuralOwned(od);
         mmOwned = StructuralOwned(md);
@@ -81,6 +83,15 @@ struct StructureProbe {
         const auto native = Closure(oot, mm, false);
         ootRequired = required(od, native.oot);
         mmRequired = required(md, native.mm);
+        isNativeGoalMet = IsBossGoalReached(native);
+    }
+
+    // A hunt's pieces sit at checks the native comparison already demands.
+    bool IsBossGoalReached(const JointReach& reach) const {
+        if (!goal || goal->hunt) {
+            return false;
+        }
+        return IsBossGoalMet(*goal, reach.oot.count(kOotGoalCheck) > 0, reach.mm.count(kMmGoalCheck) > 0);
     }
 
     JointReach Closure(const OracleFns& oot, const OracleFns& mm, bool joint) const {
@@ -93,10 +104,22 @@ struct StructureProbe {
             CheckStructuralCancellation(progress);
             return reached;
         };
+        const MmOverworld mmOverworld = mmInitiallyOpen ? MmOverworld::Open : MmOverworld::BehindPortal;
+        JointSearch search(oot, mm, query);
+        JointReach reach;
+        bool ootChanged = true;
+        bool mmChanged = true;
         for (size_t pass = 0; pass < maxQueries; ++pass) {
-            const MmOverworld mmOverworld = mmInitiallyOpen ? MmOverworld::Open : MmOverworld::BehindPortal;
-            auto reach =
-                joint ? QueryJoint(oot, mm, oo, mo, mmOverworld, query) : JointReach{ query(oot, oo), query(mm, mo) };
+            if (joint) {
+                reach = search.Advance(oo, mo, mmOverworld);
+            } else {
+                if (ootChanged) {
+                    reach.oot = query(oot, oo);
+                }
+                if (mmChanged) {
+                    reach.mm = query(mm, mo);
+                }
+            }
             auto collect = [](const auto& fixed, auto& credited, const auto& reached, auto& owned) {
                 bool changed = false;
                 for (size_t i = 0; i < fixed.size(); ++i)
@@ -109,8 +132,8 @@ struct StructureProbe {
             };
             // A confined key/song/reward is still earned at its real check. Granting every fixed
             // item up front would certify a dungeon that locks its own required song behind it.
-            const bool ootChanged = collect(ootFixed, ootCredited, reach.oot, oo);
-            const bool mmChanged = collect(mmFixed, mmCredited, reach.mm, mo);
+            ootChanged = collect(ootFixed, ootCredited, reach.oot, oo);
+            mmChanged = collect(mmFixed, mmCredited, reach.mm, mo);
             if (!ootChanged && !mmChanged)
                 return reach;
         }
@@ -131,7 +154,14 @@ struct StructureProbe {
         };
         const auto ootLost = missing(ootRequired, joint.oot, "OOT");
         const auto mmLost = missing(mmRequired, joint.mm, "MM");
-        return ootLost + (ootLost.empty() || mmLost.empty() ? "" : "; ") + mmLost;
+        const std::string goalLost = isNativeGoalMet && !IsBossGoalReached(joint) ? "the goal is walled off" : "";
+        std::string lost;
+        for (const std::string& part : { ootLost, mmLost, goalLost }) {
+            if (!part.empty()) {
+                lost += (lost.empty() ? "" : "; ") + part;
+            }
+        }
+        return lost;
     }
 };
 
@@ -242,7 +272,8 @@ std::optional<nlohmann::json> GenerateConstrainedSeed(const std::vector<Dungeon>
 
 inline nlohmann::json GenerateValidatedSeed(Coordinator& coordinator, bool enabled, uint64_t masterSeed,
                                             const std::string& ootDump, const std::string& mmDump, OracleFns& oot,
-                                            OracleFns& mm, bool mmStart, size_t maxAttempts = kStructuralLayoutAttempts,
+                                            OracleFns& mm, bool mmStart, const CwGoal& goal,
+                                            size_t maxAttempts = kStructuralLayoutAttempts,
                                             const ComboGenProgress* progress = nullptr) {
     CheckStructuralCancellation(progress);
     if (!enabled) {
@@ -255,7 +286,7 @@ inline nlohmann::json GenerateValidatedSeed(Coordinator& coordinator, bool enabl
         const auto dungeons = coordinator.Catalogue();
         coordinator.InstallLogic(nullptr);
         coordinator.ConfigureOracles(oot, mm);
-        const StructureProbe probe(ootDump, mmDump, oot, mm, mmStart, progress);
+        const StructureProbe probe(ootDump, mmDump, oot, mm, mmStart, progress, goal);
         std::string missing;
         for (size_t attempt = 0; attempt < maxAttempts; ++attempt) {
             const uint64_t layoutSeed = masterSeed + static_cast<uint64_t>(attempt) * 0x9E3779B97F4A7C15ULL;

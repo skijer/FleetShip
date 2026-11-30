@@ -1,78 +1,6 @@
 {
-  "description": "Pairs Fleet formed on 2026-11-22 with every NEI mod installed in both games. A seed made with the same mods must form all of them unless they were unshared; newer mods only add pairs.",
+  "description": "Pairs Fleet formed on 2026-11-29 with every NEI mod installed in both games. A seed made with the same mods must form all of them unless they were unshared; newer mods only add pairs.",
   "pairs": [
-    {
-      "key": "banjo_mask.flight_pad",
-      "oot": "banjo_mask.flight_pad",
-      "mm": "banjo_mask.flight_pad",
-      "label": "Flight Pad"
-    },
-    {
-      "key": "banjo_mask.mask",
-      "oot": "banjo_mask.mask",
-      "mm": "banjo_mask.mask",
-      "label": "Banjo Mask"
-    },
-    {
-      "key": "banjo_mask.move.beak_bomb",
-      "oot": "banjo_mask.move.beak_bomb",
-      "mm": "banjo_mask.move.beak_bomb",
-      "label": "Beak Bomb"
-    },
-    {
-      "key": "banjo_mask.move.beak_buster",
-      "oot": "banjo_mask.move.beak_buster",
-      "mm": "banjo_mask.move.beak_buster",
-      "label": "Beak Buster"
-    },
-    {
-      "key": "banjo_mask.move.eggs",
-      "oot": "banjo_mask.move.eggs",
-      "mm": "banjo_mask.move.eggs",
-      "label": "Egg Firing"
-    },
-    {
-      "key": "banjo_mask.move.flight",
-      "oot": "banjo_mask.move.flight",
-      "mm": "banjo_mask.move.flight",
-      "label": "Fly"
-    },
-    {
-      "key": "banjo_mask.move.shock_spring_jump",
-      "oot": "banjo_mask.move.shock_spring_jump",
-      "mm": "banjo_mask.move.shock_spring_jump",
-      "label": "Shock Spring Jump"
-    },
-    {
-      "key": "banjo_mask.move.stilt_stride",
-      "oot": "banjo_mask.move.stilt_stride",
-      "mm": "banjo_mask.move.stilt_stride",
-      "label": "Stilt Stride"
-    },
-    {
-      "key": "banjo_mask.move.talon_trot",
-      "oot": "banjo_mask.move.talon_trot",
-      "mm": "banjo_mask.move.talon_trot",
-      "label": "Talon Trot"
-    },
-    {
-      "key": "banjo_mask.move.turbo_talon_trot",
-      "oot": "banjo_mask.move.turbo_talon_trot",
-      "mm": "banjo_mask.move.turbo_talon_trot",
-      "label": "Turbo Talon Trot"
-    },
-    {
-      "key": "banjo_mask.move.wonderwing",
-      "oot": "banjo_mask.move.wonderwing",
-      "mm": "banjo_mask.move.wonderwing",
-      "label": "Wonderwing"
-    },
-    {
-      "key": "banjo_mask.shock_spring_pad",
-      "oot": "banjo_mask.shock_spring_pad",
-      "mm": "banjo_mask.shock_spring_pad",
-      "label": "Shock Spring Pad"
-    },
     {
       "key": "fleet.bottle.empty",
       "oot": "Empty Bottle",
@@ -1200,6 +1128,240 @@
       "oot": "Serenade of Water",
       "mm": "oot.song.serenade",
       "label": "Serenade of Water"
+    },
+    {
+      "key": "soul.mm.bad_bat",
+      "oot": "soul.mm.bad_bat",
+      "mm": "Soul of Bad Bats",
+      "label": "Soul of Bad Bats"
+    },
+    {
+      "key": "soul.mm.boe",
+      "oot": "soul.mm.boe",
+      "mm": "Soul of Boes",
+      "label": "Soul of Boes"
+    },
+    {
+      "key": "soul.mm.captain_keeta",
+      "oot": "soul.mm.captain_keeta",
+      "mm": "Soul of Captain Keeta",
+      "label": "Soul of Captain Keeta"
+    },
+    {
+      "key": "soul.mm.chuchu",
+      "oot": "soul.mm.chuchu",
+      "mm": "Soul of Chuchus",
+      "label": "Soul of ChuChus"
+    },
+    {
+      "key": "soul.mm.death_armos",
+      "oot": "soul.mm.death_armos",
+      "mm": "Soul of Death Armos",
+      "label": "Soul of Death Armos"
+    },
+    {
+      "key": "soul.mm.dexihand",
+      "oot": "soul.mm.dexihand",
+      "mm": "Soul of Dexihands",
+      "label": "Soul of Dexihand"
+    },
+    {
+      "key": "soul.mm.dinolfos",
+      "oot": "soul.mm.dinolfos",
+      "mm": "Soul of Dinolfos",
+      "label": "Soul of Dinolfos"
+    },
+    {
+      "key": "soul.mm.dragonfly",
+      "oot": "soul.mm.dragonfly",
+      "mm": "Soul of Dragonflies",
+      "label": "Soul of Dragonfly"
+    },
+    {
+      "key": "soul.mm.eeno",
+      "oot": "soul.mm.eeno",
+      "mm": "Soul of Eenos",
+      "label": "Soul of Eeno"
+    },
+    {
+      "key": "soul.mm.eyegore",
+      "oot": "soul.mm.eyegore",
+      "mm": "Soul of Eyegores",
+      "label": "Soul of Eyegore"
+    },
+    {
+      "key": "soul.mm.garo",
+      "oot": "soul.mm.garo",
+      "mm": "Soul of Garos",
+      "label": "Soul of Garo"
+    },
+    {
+      "key": "soul.mm.gekko",
+      "oot": "soul.mm.gekko",
+      "mm": "Soul of Gekkos",
+      "label": "Soul of Gekko & Snapper"
+    },
+    {
+      "key": "soul.mm.gomess",
+      "oot": "soul.mm.gomess",
+      "mm": "Soul of Gomess",
+      "label": "Soul of Gomess"
+    },
+    {
+      "key": "soul.mm.hiploop",
+      "oot": "soul.mm.hiploop",
+      "mm": "Soul of Hiploops",
+      "label": "Soul of Hiploop"
+    },
+    {
+      "key": "soul.mm.nejiron",
+      "oot": "soul.mm.nejiron",
+      "mm": "Soul of Nejirons",
+      "label": "Soul of Nejirons"
+    },
+    {
+      "key": "soul.mm.skullfish",
+      "oot": "soul.mm.skullfish",
+      "mm": "Soul of Skullfish",
+      "label": "Soul of Desbreko"
+    },
+    {
+      "key": "soul.mm.snapper",
+      "oot": "soul.mm.snapper",
+      "mm": "Soul of Snappers",
+      "label": "Soul of Snappers"
+    },
+    {
+      "key": "soul.mm.takkuri",
+      "oot": "soul.mm.takkuri",
+      "mm": "Soul of Takkuri",
+      "label": "Soul of Takkuri"
+    },
+    {
+      "key": "soul.mm.wart",
+      "oot": "soul.mm.wart",
+      "mm": "Soul of Warts",
+      "label": "Soul of Wart"
+    },
+    {
+      "key": "soul.mm.wizrobe",
+      "oot": "soul.mm.wizrobe",
+      "mm": "Soul of Wizrobes",
+      "label": "Soul of Wizrobe"
+    },
+    {
+      "key": "soul.nei.cucui_ganon",
+      "oot": "soul.nei.cucui_ganon",
+      "mm": "soul.nei.cucui_ganon",
+      "label": "Soul of Cucui Ganon"
+    },
+    {
+      "key": "soul.nei.lynel",
+      "oot": "soul.nei.lynel",
+      "mm": "soul.nei.lynel",
+      "label": "Soul of Lynel"
+    },
+    {
+      "key": "soul.nei.miniblin",
+      "oot": "soul.nei.miniblin",
+      "mm": "soul.nei.miniblin",
+      "label": "Soul of Miniblin"
+    },
+    {
+      "key": "soul.nei.molmauk",
+      "oot": "soul.nei.molmauk",
+      "mm": "soul.nei.molmauk",
+      "label": "Soul of Molmauk"
+    },
+    {
+      "key": "soul.nei.sbeetle",
+      "oot": "soul.nei.sbeetle",
+      "mm": "soul.nei.sbeetle",
+      "label": "Soul of Scissors Beetle"
+    },
+    {
+      "key": "soul.oot.anubis",
+      "oot": "Soul of Anubis",
+      "mm": "soul.oot.anubis",
+      "label": "Soul of Anubis"
+    },
+    {
+      "key": "soul.oot.bari",
+      "oot": "Soul of Baris",
+      "mm": "soul.oot.bari",
+      "label": "Soul of Baris"
+    },
+    {
+      "key": "soul.oot.big_octo",
+      "oot": "Soul of Big Octo",
+      "mm": "soul.oot.big_octo",
+      "label": "Soul of Big Octo"
+    },
+    {
+      "key": "soul.oot.dark_link",
+      "oot": "Soul of Dark Link",
+      "mm": "soul.oot.dark_link",
+      "label": "Soul of Dark Link"
+    },
+    {
+      "key": "soul.oot.dead_hand",
+      "oot": "Soul of Dead Hand",
+      "mm": "soul.oot.dead_hand",
+      "label": "Soul of Dead Hand"
+    },
+    {
+      "key": "soul.oot.flare_dancer",
+      "oot": "Soul of Flare Dancers",
+      "mm": "soul.oot.flare_dancer",
+      "label": "Soul of Flare Dancers"
+    },
+    {
+      "key": "soul.oot.gohma_larva",
+      "oot": "Soul of Gohma Larvae",
+      "mm": "soul.oot.gohma_larva",
+      "label": "Soul of Gohma Larvae"
+    },
+    {
+      "key": "soul.oot.lizalfos",
+      "oot": "Soul of Lizalfos",
+      "mm": "soul.oot.lizalfos",
+      "label": "Soul of Lizalfos"
+    },
+    {
+      "key": "soul.oot.parasitic_tentacle",
+      "oot": "Soul of Parasitic Tentacles",
+      "mm": "soul.oot.parasitic_tentacle",
+      "label": "Soul of Parasitic Tentacles"
+    },
+    {
+      "key": "soul.oot.shabom",
+      "oot": "Soul of Shaboms",
+      "mm": "soul.oot.shabom",
+      "label": "Soul of Shaboms"
+    },
+    {
+      "key": "soul.oot.spike",
+      "oot": "Soul of Spikes",
+      "mm": "soul.oot.spike",
+      "label": "Soul of Spikes"
+    },
+    {
+      "key": "soul.oot.stalfos",
+      "oot": "Soul of Stalfos",
+      "mm": "soul.oot.stalfos",
+      "label": "Soul of Stalfos"
+    },
+    {
+      "key": "soul.oot.stinger",
+      "oot": "Soul of Stingers",
+      "mm": "soul.oot.stinger",
+      "label": "Soul of Stingers"
+    },
+    {
+      "key": "soul.oot.torch_slug",
+      "oot": "Soul of Torch Slugs",
+      "mm": "soul.oot.torch_slug",
+      "label": "Soul of Torch Slugs"
     }
   ]
 }

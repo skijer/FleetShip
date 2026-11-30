@@ -324,7 +324,7 @@ class SettingsSync {
         }
         if (kind == Kind::Text) {
             return variable->Type == Ship::ConsoleVariableType::String ? nlohmann::json(vars.GetString(key, ""))
-                                                                       : nullptr;
+                                                                       : nlohmann::json(nullptr);
         }
         return vars.GetInteger(key, 0);
     }

@@ -160,6 +160,13 @@ inline void CheckUnsharedPairs(const nlohmann::json& seed, const Expected& expec
     }
 }
 
+// Unshare All: no family is chosen and every pair the baseline knows is unshared.
+inline bool IsNothingChosen(const Expected& expected) {
+    const std::set<std::string> baseline = ReadKeys(expected.baselinePairs, "key");
+    return expected.sharedMask == 0 && std::includes(expected.unsharedPairs.begin(), expected.unsharedPairs.end(),
+                                                     baseline.begin(), baseline.end());
+}
+
 // The baseline lists the pairs today's mods form; a missing one means a mod is absent or stopped pairing.
 inline void CheckBaseline(const nlohmann::json& seed, const Expected& expected, Report& report) {
     const std::set<std::string> formed = ReadKeys(seed.value("modFamilies", nlohmann::json::array()), "key");
@@ -178,6 +185,10 @@ inline void CheckBaseline(const nlohmann::json& seed, const Expected& expected, 
     added.erase(kTriforcePairKey);
     if (!missing.empty()) {
         report.Fail(std::to_string(missing.size()) + " expected mod pairs did not form: " + JoinKeys(missing));
+    }
+    if (IsNothingChosen(expected) && !added.empty()) {
+        report.Fail("nothing was chosen to share, yet " + std::to_string(added.size()) +
+                    " mod pairs the baseline does not list still cross games: " + JoinKeys(added));
     }
     report.summary["modPairs"] = formed.size();
     report.summary["newModPairs"] = added;

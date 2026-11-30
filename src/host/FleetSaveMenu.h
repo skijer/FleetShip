@@ -88,6 +88,8 @@ class FleetSaveMenu : public Ship::GuiWindow {
   private:
     using ItemKey = std::pair<std::string, std::string>;
     void LoadSlots();
+    void ChangeSlots(const std::function<void(nlohmann::json&)>& change);
+    void PruneOrphanRuns() const;
     void Select(int slot);
     void Generate();
     void ExportArchipelago();

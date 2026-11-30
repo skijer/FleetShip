@@ -4,6 +4,9 @@
 #include "rando/CrossHints.h"
 #endif
 #include "rando/ShareChoices.h"
+#ifndef COMBO_SHARED_BASELINE
+#include "rando/SeedShareCheck.h"
+#endif
 #include "rando/SharedItems.h"
 #include <cstdlib>
 #include <functional>
@@ -194,6 +197,74 @@ static CombinedFillResult fill(json o, json m, uint64_t mask, const std::string&
     return CrossWorldCombinedFill(o.dump(), m.dump(), 42, oot, mm, nullptr, forced, OotAccess::ALL_REACHABLE, {},
                                   GAME_OOT, pairs, mask);
 }
+static size_t countNamed(const std::vector<std::string>& names, const char* name) {
+    return static_cast<size_t>(std::count(names.begin(), names.end(), name));
+}
+// A bag left unshuffled is held by both games from the start, so OoT's first copy is the level past it.
+static void unshuffledBagLadders() {
+    const uint64_t wallet = uint64_t{ 1 } << SF_WALLET;
+    const uint64_t bags = wallet | (uint64_t{ 1 } << SF_DEKU_STICK_BAG) | (uint64_t{ 1 } << SF_DEKU_NUT_BAG) |
+                          (uint64_t{ 1 } << SF_BOMBCHU_BAG);
+    json o = emptyDump(), m = emptyDump();
+    add(o, "Progressive Wallet", 4);
+    add(m, "Progressive Wallet", 3);
+    for (const char* modItem : { "nei.bag.child_wallet", "nei.bag.deku_sticks", "nei.bag.deku_nuts", "nei.bag.bombchus",
+                                 "nei.infinite.wallet" }) {
+        add(m, modItem, 0);
+    }
+    auto pairs = ResolveSharedPairs("", m.dump(), o.dump());
+    check(pairs.unshuffledBags ==
+              std::set<std::string>{ "nei.bag.child_wallet", "nei.bag.deku_sticks", "nei.bag.deku_nuts" },
+          "a bag the MM pool leaves out is unshuffled, and the Bombchu Bag is never a start level");
+    auto groups = BuildSharedItemGroups(pairs, bags);
+    std::vector<std::string> ov, mv;
+    SharedOwnedViews(groups, {}, {}, ov, mv);
+    check(ov.empty() && mv.empty(), "an unshuffled bag credits nothing before a copy is found");
+    SharedOwnedViews(groups, { "Progressive Wallet" }, {}, ov, mv);
+    check(countNamed(mv, "Progressive Wallet") == 1 && countNamed(mv, "nei.bag.child_wallet") == 0,
+          "without Child Wallet shuffle OoT's first wallet is MM's Adult Wallet");
+    SharedOwnedViews(groups, std::vector<std::string>(3, "Progressive Wallet"), {}, ov, mv);
+    check(countNamed(mv, "Progressive Wallet") == 3 && countNamed(mv, "nei.infinite.wallet") == 0,
+          "without Child Wallet shuffle OoT's third wallet is MM's Tycoon Wallet");
+    SharedOwnedViews(groups, std::vector<std::string>(4, "Progressive Wallet"), {}, ov, mv);
+    check(countNamed(mv, "Progressive Wallet") == 3 && countNamed(mv, "nei.infinite.wallet") == 1 &&
+              countNamed(ov, "Progressive Wallet") == 4,
+          "without Child Wallet shuffle OoT's fourth wallet is MM's Infinite Wallet");
+    SharedOwnedViews(groups, {}, { "Progressive Wallet", "Progressive Wallet" }, ov, mv);
+    check(countNamed(ov, "Progressive Wallet") == 2 && countNamed(mv, "Progressive Wallet") == 2,
+          "without Child Wallet shuffle MM's wallets reach OoT level for level");
+    std::vector<std::string> capacities(3, "Progressive Stick Capacity");
+    capacities.insert(capacities.end(), 2, "Progressive Nut Capacity");
+    SharedOwnedViews(groups, capacities, {}, ov, mv);
+    check(countNamed(mv, "nei.infinite.deku_sticks") == 1 && countNamed(mv, "nei.bag.deku_sticks") == 0 &&
+              countNamed(mv, "nei.infinite.deku_nuts") == 0 && countNamed(mv, "nei.bag.deku_nuts") == 0,
+          "without stick and nut bag shuffle OoT's third capacity is MM's infinite one");
+    SharedOwnedViews(groups, std::vector<std::string>(4, "Bombchu Bag"), {}, ov, mv);
+    check(countNamed(mv, "nei.bag.bombchus") == 1 && countNamed(mv, "nei.infinite.bombchus") == 1,
+          "the Bombchu Bag ladder keeps its first step whatever the pool holds");
+
+    m["pool"].push_back({ { "name", "nei.bag.child_wallet" }, { "advancement", true }, { "category", "major" } });
+    m["fixed"] = json::array({ { { "check", "Fixed Bag" }, { "item", "nei.bag.deku_sticks" } } });
+    pairs = ResolveSharedPairs("", m.dump(), o.dump());
+    check(pairs.unshuffledBags == std::set<std::string>{ "nei.bag.deku_nuts" }, "a pooled or fixed bag is shuffled");
+    groups = BuildSharedItemGroups(pairs, bags);
+    capacities.insert(capacities.end(), 2, "Progressive Wallet");
+    SharedOwnedViews(groups, capacities, {}, ov, mv);
+    check(countNamed(mv, "nei.bag.child_wallet") == 1 && countNamed(mv, "Progressive Wallet") == 1 &&
+              countNamed(mv, "nei.bag.deku_sticks") == 1 && countNamed(mv, "nei.infinite.deku_sticks") == 0,
+          "shuffled bags keep the first step of their ladders");
+
+    json bare = emptyDump();
+    add(bare, "Progressive Wallet", 3);
+    pairs = ResolveSharedPairs("", bare.dump(), o.dump());
+    check(pairs.unshuffledBags.empty(), "an MM without the bag mod says nothing about OoT's bags");
+    groups = BuildSharedItemGroups(pairs, wallet);
+    SharedOwnedViews(groups, { "Progressive Wallet" }, {}, ov, mv);
+    check(countNamed(mv, "nei.bag.child_wallet") == 1 && countNamed(mv, "Progressive Wallet") == 0,
+          "an unknown bag keeps the full ladder");
+    check(ResolveSharedPairs(EncodeUnsharedSpec({ "nei.other" }), m.dump(), o.dump()).unshuffledBags.size() == 1,
+          "unshuffled bags are read whatever the unshare spec");
+}
 static void fillAndCredit() {
     auto pairs = pairsJson({ { "Progressive Bow", "Progressive Bow" }, { "Progressive Bow", "Progressive Bow" } });
     json o = emptyDump(), m = emptyDump();
@@ -314,6 +385,7 @@ static void fillAndCredit() {
     check(std::count(mv.begin(), mv.end(), "Progressive Wallet") == 3 &&
               std::count(mv.begin(), mv.end(), "nei.infinite.wallet") == 1,
           "OoT's fifth wallet is MM's Infinite Wallet");
+    unshuffledBagLadders();
     auto unresolved = ResolveSharedPairs(R"([{"oot":"Unknown","mm":"RI_MISSING"}])", emptyDump().dump());
     check(unresolved.empty(), "unresolved RI token cannot become a false shared edge");
 }
@@ -654,6 +726,63 @@ static void ownGameAndSongs() {
     auto overflow = fillWithRules(o, m, 3, songs);
     check(overflow.success, "a song past its confined checks still goes somewhere");
 }
+static bool hasFailure(const SeedShareCheck::Report& report, const std::string& text) {
+    return std::any_of(report.failures.begin(), report.failures.end(),
+                       [&](const std::string& failure) { return failure.find(text) != std::string::npos; });
+}
+// Unshare All must leave no mod pair crossing games, whether or not the baseline has heard of the pair.
+static void spillSurplusIntoTheOtherGame() {
+    json o = emptyDump(), m = emptyDump();
+    add(o, "Hookshot", 3);
+    o["checks"].erase(1);
+    o["checks"].erase(1);
+    add(m, "Junk", 4, false);
+    configure(o, m);
+    const auto spilled = CrossWorldCombinedFill(o.dump(), m.dump(), 1, oot, mm, nullptr, "", OotAccess::ALL_REACHABLE);
+    const auto placed = ParseSpoilerPlacements(spilled.spoilerJson);
+    const auto hookshots = std::count_if(placed.begin(), placed.end(),
+                                         [](const CwPlacedItem& p) { return p.item == "Hookshot"; });
+    check(spilled.success && placed.size() == 5 && hookshots == 3,
+          "a game with more non-junk than checks spills into the other game's junk checks");
+    m["checks"].erase(0);
+    m["checks"].erase(0);
+    m["checks"].erase(0);
+    m["pool"].erase(0);
+    m["pool"].erase(0);
+    m["pool"].erase(0);
+    configure(o, m);
+    const auto crowded = CrossWorldCombinedFill(o.dump(), m.dump(), 1, oot, mm, nullptr, "", OotAccess::ALL_REACHABLE);
+    check(!crowded.success && crowded.error.find("cannot balance") != std::string::npos,
+          "more non-junk than checks in both games fails with a balance error");
+}
+static void unshareAllCheck() {
+    const json known = { { "key", "nei.whip" }, { "oot", "Whip" }, { "mm", "Whip" } };
+    const json unlisted = { { "key", "soul.oot.new" }, { "oot", "Soul" }, { "mm", "soul.oot.new" } };
+    const json piece = { { "key", kTriforcePairKey }, { "oot", "Triforce Piece" }, { "mm", kMmTriforcePiece } };
+    json seed = { { "fileType", "ComboShipRandomizer" },
+                  { "seed", 1 },
+                  { "oot", { { "placements", json::object() } } },
+                  { "mm", { { "placements", json::object() } } },
+                  { "sharedItems", json::array() },
+                  { "unsharedPairs", { "nei.whip" } },
+                  { "modFamilies", json::array({ unlisted, piece }) } };
+    SeedShareCheck::Expected nothing = { .sharedMask = 0,
+                                         .unsharedPairs = { "nei.whip" },
+                                         .baselinePairs = json::array({ known }) };
+    check(hasFailure(SeedShareCheck::CheckSeed(seed, json(), nothing), "soul.oot.new"),
+          "Unshare All fails on a pair the baseline does not list");
+    seed["modFamilies"] = json::array({ piece });
+    check(SeedShareCheck::CheckSeed(seed, json(), nothing).failures.empty(),
+          "Unshare All passes when only the goal's Triforce pieces cross games");
+    seed["modFamilies"] = json::array({ known, unlisted });
+    seed["unsharedPairs"] = json::array();
+    const SeedShareCheck::Expected everything = { .sharedMask = 0,
+                                                  .unsharedPairs = {},
+                                                  .baselinePairs = json::array({ known }) };
+    const auto shared = SeedShareCheck::CheckSeed(seed, json(), everything);
+    check(shared.failures.empty() && shared.summary["newModPairs"] == json::array({ "soul.oot.new" }),
+          "a shared seed only reports the pairs newer than the baseline");
+}
 #endif
 
 static bool holds(const std::set<std::string>& keys, const std::string& key) {
@@ -722,6 +851,8 @@ int main() {
     goalModes();
     plando();
     ownGameAndSongs();
+    unshareAllCheck();
+    spillSurplusIntoTheOtherGame();
 #endif
     if (failures) {
         std::cerr << failures << " combo shared checks failed\n";

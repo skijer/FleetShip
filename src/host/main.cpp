@@ -31,6 +31,7 @@
 #include "GameFiber.h"
 #include "GameModule.h"
 #include "ComboSession.h"
+#include "SlotLock.h"
 #include "archipelago/ApPanel.h"
 #include "archipelago/ApPaths.h"
 #include "archipelago/ApSession.h"
@@ -41,12 +42,14 @@
 #include "DropWalk.h"
 #include "EnemyWalk.h"
 #include "FrameCapture.h"
+#include "ItemTextWalk.h"
 #include "ItemRain.h"
 #include "AssetCatalogue.h"
 #include "PhotoWalk.h"
 #include "ItemReview.h"
 #include "ShareWalk.h"
 #include "ItemWalk.h"
+#include "JourneyWalk.h"
 #include "TransitionWalk.h"
 #include "SettingsSync.h"
 #include <ship/window/Window.h>
@@ -115,6 +118,7 @@ struct Options {
     bool itemWalkReverse = false;
     std::optional<GameIndex> dropWalkGame;
     std::optional<GameIndex> enemyWalkGame;
+    std::optional<GameIndex> itemTextWalkGame;
     EnemyWalk::Settings enemyWalk;
     std::optional<GameIndex> crossWalkGame;
     int crossWalkRounds = 2;
@@ -127,6 +131,8 @@ struct Options {
     std::string assetReview;
     std::string assetReviewOnly;
     std::string shareWalkBaseline;
+    std::string journeyScript;
+    std::string manageTest;
     bool transitionWalk = false;
     std::string transitionWalkOnly;
     bool smokeName = false;
@@ -172,6 +178,8 @@ std::unique_ptr<ItemWalk> sItemWalk;
 std::optional<GameIndex> sDropWalkGame;
 std::unique_ptr<DropWalk> sDropWalk;
 std::optional<GameIndex> sEnemyWalkGame;
+std::optional<GameIndex> sItemTextWalkGame;
+std::unique_ptr<ItemTextWalk> sItemTextWalk;
 EnemyWalk::Settings sEnemyWalkSettings;
 std::unique_ptr<EnemyWalk> sEnemyWalk;
 std::optional<GameIndex> sCrossWalkGame;
@@ -191,6 +199,8 @@ std::unique_ptr<PhotoWalk> sPhotoWalk;
 std::unique_ptr<ItemReview> sItemReview;
 std::string sShareWalkBaseline;
 std::unique_ptr<ShareWalk> sShareWalk;
+std::string sJourneyScript;
+std::unique_ptr<JourneyWalk> sJourneyWalk;
 bool sTransitionWalkRequested = false;
 std::string sTransitionWalkOnly;
 std::unique_ptr<TransitionWalk> sTransitionWalk;
@@ -232,12 +242,16 @@ const char* GetSaveDirectory(const char* game) {
 }
 
 std::filesystem::path InstallFolder() {
-    if (const char* appImage = std::getenv("APPIMAGE")) {
-        return std::filesystem::path(appImage).parent_path();
-    }
     char* basePath = SDL_GetBasePath();
     std::filesystem::path folder = basePath != nullptr ? basePath : ".";
     SDL_free(basePath);
+    // APPIMAGE is inherited from any AppImage that launched Fleet, so it counts only when Fleet runs from its mount.
+    const char* appImage = std::getenv("APPIMAGE");
+    const char* mount = std::getenv("APPDIR");
+    const bool isInsideAppImage = appImage != nullptr && mount != nullptr && folder.string().rfind(mount, 0) == 0;
+    if (isInsideAppImage) {
+        return std::filesystem::path(appImage).parent_path();
+    }
     for (std::filesystem::path bundle = folder; bundle != bundle.root_path(); bundle = bundle.parent_path()) {
         if (bundle.extension() == ".app") {
             return bundle.parent_path();
@@ -300,6 +314,22 @@ int RandomizerGenerationState() {
     return sSaveMenu ? sSaveMenu->GenerationState() : 0;
 }
 
+SlotLock sSlotLock;
+
+// A second Fleet window opening the same file would restore its snapshot over this window's working saves.
+void OpenSession(const std::filesystem::path& seed, const std::filesystem::path& directory, int slot) {
+    std::filesystem::create_directories(directory);
+    if (!sSlotLock.TryAcquire(SlotLock::FileFor(directory, slot))) {
+        throw std::runtime_error("This file is open in another Fleet window.");
+    }
+    try {
+        sSession.Open(seed, directory, slot, sSmokeItems || sSmokeCycle || !sJourneyScript.empty());
+    } catch (...) {
+        sSlotLock.Release();
+        throw;
+    }
+}
+
 bool BeginCreatedSave(int slot) {
     if (!sSaveMenu) {
         return false;
@@ -308,7 +338,7 @@ bool BeginCreatedSave(int slot) {
     if (!ready) {
         return false;
     }
-    sSession.Open(ready->seed, ready->session, ready->slot, sSmokeItems || sSmokeCycle);
+    OpenSession(ready->seed, ready->session, ready->slot);
     return true;
 }
 
@@ -459,6 +489,10 @@ void CommitSave() {
     sSession.RequestCommit();
 }
 
+bool HasCommittedSave(const char* game) {
+    return game != nullptr && sSession.HasCommittedSave(game);
+}
+
 void RequestFromStartedGames(const char* op) {
     for (const HostedGame& game : sGames) {
         if (game.module != nullptr && game.fiber != nullptr) {
@@ -471,6 +505,7 @@ void RequestFromStartedGames(const char* op) {
 void CloseSession() {
     RequestFromStartedGames("EndSession");
     sSession.Close();
+    sSlotLock.Release();
     RequestFromStartedGames("ReloadSaveFiles");
     sOpeningSession = false;
     sCreatedStartPending = false;
@@ -1162,20 +1197,46 @@ std::unique_ptr<ShareWalk> CreateShareWalk() {
     return std::make_unique<ShareWalk>(
         sShareWalkGame, seed, baseline.is_object() ? baseline : nlohmann::json::object(),
         CreateTestLog("fleet-share-walk-" + sShareWalkGame + ".jsonl"),
-        ShareWalk::Host{ .request = RequestTest,
-                         .travel = TravelTo,
-                         .give = [](const auto& gifts) { sSession.GiveItems(gifts); },
-                         .deliveries =
-                             [](const std::string& game) {
-                                 return nlohmann::json::parse(GetDeliveries(game.c_str()), nullptr, false);
-                             },
-                         .items = [](const std::string& game) {
-                             std::set<std::string> names;
-                             for (const auto& [name, label] : ListItemsOf(sGames[IndexOf(game.c_str())])) {
-                                 names.insert(name);
-                             }
-                             return names;
-                         } });
+        ShareWalk::Host{
+            .request = RequestTest,
+            .travel = TravelTo,
+            .give = [](const auto& gifts) { sSession.GiveItems(gifts); },
+            .deliveries =
+                [](const std::string& game) {
+                    return nlohmann::json::parse(GetDeliveries(game.c_str()), nullptr, false);
+                },
+            .items =
+                [](const std::string& game) {
+                    std::set<std::string> names;
+                    for (const auto& [name, label] : ListItemsOf(sGames[IndexOf(game.c_str())])) {
+                        names.insert(name);
+                    }
+                    return names;
+                },
+            .settings = [](const std::string& game) { return Ship::GameRegistry::Get(game)->ConsoleVariables; } });
+}
+
+nlohmann::json ReadJsonObject(const std::string& path) {
+    const nlohmann::json value =
+        path.empty() ? nlohmann::json() : nlohmann::json::parse(std::ifstream(path), nullptr, false);
+    return value.is_object() ? value : nlohmann::json::object();
+}
+
+std::unique_ptr<JourneyWalk> CreateJourneyWalk() {
+    return std::make_unique<JourneyWalk>(
+        ReadJsonObject(sJourneyScript), nlohmann::json::parse(sSession.Description()).at("seed"),
+        ReadJsonObject(sShareWalkBaseline), CreateTestLog("fleet-journey-walk.jsonl"),
+        JourneyWalk::Host{
+            .request = RequestTest,
+            .travel = TravelTo,
+            .give = [](const auto& gifts) { return sSession.GiveItems(gifts); },
+            .deliveries =
+                [](const std::string& game) {
+                    return nlohmann::json::parse(GetDeliveries(game.c_str()), nullptr, false);
+                },
+            .items = [](const std::string& game) { return ListItemsOf(sGames[IndexOf(game.c_str())]); },
+            .record = [] { return nlohmann::json(sSession.ObtainedChecks()); },
+            .settings = [](const std::string& game) { return Ship::GameRegistry::Get(game)->ConsoleVariables; } });
 }
 
 std::unique_ptr<TransitionWalk> CreateTransitionWalk() {
@@ -1217,6 +1278,31 @@ std::unique_ptr<EnemyWalk> CreateEnemyWalk(GameIndex watched) {
     };
     return std::make_unique<EnemyWalk>(sEnemyWalkSettings, EnemyWalk::LogPathOf(InstallFolder(), game),
                                        std::move(host));
+}
+
+std::unique_ptr<ItemTextWalk> CreateItemTextWalk(GameIndex watched) {
+    constexpr int kLowestResolution = 3;
+    const std::string game = sGames[watched].module->Name();
+    ItemTextWalk::Host host = {
+        .game = game,
+        .settings = Ship::GameRegistry::Get(game)->ConsoleVariables,
+        .forcedSettings = { { "gDeveloperTools.ColViewer.Enabled", 0 }, { CVAR_LOW_RES_MODE, kLowestResolution } },
+        .request = RequestTest,
+        .grab = FrameCapture::Grab,
+    };
+    return std::make_unique<ItemTextWalk>(InstallFolder() / "logs" / ("fleet-item-text-walk-" + game), std::move(host));
+}
+
+// Item rain hands over real checks; a share walk asked for alongside it then switches games over that inventory.
+void AdvanceItemRain(const char* game) {
+    sItemRain->Advance(game);
+    if (!sItemRain->IsFinished()) {
+        return;
+    }
+    std::cout << "[fleet] item rain finished with " << sItemRain->Failures() << " failures" << std::endl;
+    if (sShareWalkGame.empty()) {
+        EndProcess(sItemRain->Failures() == 0 ? 0 : 1);
+    }
 }
 
 template <class Walk> void AdvanceTestWalk(Walk& walk, const char* game, const char* name) {
@@ -1371,6 +1457,10 @@ void CountSmokeFrame(GameIndex game) {
             sDropWalk = CreateDropWalk(game);
             return;
         }
+        if (sItemTextWalkGame == game && sItemTextWalk == nullptr) {
+            sItemTextWalk = CreateItemTextWalk(game);
+            return;
+        }
         if (sEnemyWalkGame == game && sEnemyWalk == nullptr) {
             sEnemyWalk = CreateEnemyWalk(game);
             return;
@@ -1389,6 +1479,10 @@ void CountSmokeFrame(GameIndex game) {
         }
         if (!sShareWalkGame.empty() && sShareWalk == nullptr && otherGameRan) {
             sShareWalk = CreateShareWalk();
+            return;
+        }
+        if (!sJourneyScript.empty() && sJourneyWalk == nullptr && otherGameRan) {
+            sJourneyWalk = CreateJourneyWalk();
             return;
         }
         if (sAssetCatalogueRequested && sPhotoWalk == nullptr && sItemReview == nullptr && otherGameRan) {
@@ -1497,8 +1591,9 @@ void SilenceCrashDialogs() {
 
 bool IsQuietRun(const Options& options) {
     return options.hidden || options.itemWalkGame || options.dropWalkGame || options.enemyWalkGame ||
-           options.crossWalkGame || options.songWalk || !options.itemRainGames.empty() ||
-           !options.shareWalkGame.empty() || options.assetCatalogue || options.transitionWalk;
+           options.itemTextWalkGame || options.crossWalkGame || options.songWalk || !options.itemRainGames.empty() ||
+           !options.shareWalkGame.empty() || !options.journeyScript.empty() || options.assetCatalogue ||
+           options.transitionWalk;
 }
 
 void FrameEnd(const char* game) {
@@ -1635,7 +1730,7 @@ void FrameEnd(const char* game) {
         }
         if (const auto ready = sSaveMenu->Pending()) {
             try {
-                sSession.Open(ready->seed, ready->session, ready->slot, sSmokeItems || sSmokeCycle);
+                OpenSession(ready->seed, ready->session, ready->slot);
                 sOpeningSession = true;
                 sFleetGui->SetLoading("Loading save...");
                 sSaveMenu->Complete();
@@ -1651,7 +1746,10 @@ void FrameEnd(const char* game) {
                     RequestSwitch(game, &destination);
                 }
                 std::cout << "[fleet] in-game file opened: slot " << ready->slot << std::endl;
-            } catch (const std::exception& error) { sSaveMenu->Fail(error.what()); }
+            } catch (const std::exception& error) {
+                std::cerr << "[fleet] file select: " << error.what() << std::endl;
+                sSaveMenu->Fail(error.what());
+            }
         }
     }
     if (IsWalkingItems()) {
@@ -1662,16 +1760,20 @@ void FrameEnd(const char* game) {
         sCrossWalk->Advance(game);
     } else if (sSongWalk != nullptr) {
         AdvanceSongWalk(game);
-    } else if (sItemRain != nullptr) {
-        AdvanceTestWalk(*sItemRain, game, "item rain");
+    } else if (sItemRain != nullptr && !sItemRain->IsFinished()) {
+        AdvanceItemRain(game);
     } else if (sShareWalk != nullptr) {
         AdvanceTestWalk(*sShareWalk, game, "share walk");
+    } else if (sJourneyWalk != nullptr) {
+        AdvanceTestWalk(*sJourneyWalk, game, "journey walk");
     } else if (sPhotoWalk != nullptr) {
         AdvanceTestWalk(*sPhotoWalk, game, "photo walk");
     } else if (sItemReview != nullptr) {
         AdvanceTestWalk(*sItemReview, game, "item review");
     } else if (sTransitionWalk != nullptr) {
         AdvanceTestWalk(*sTransitionWalk, game, "transition walk");
+    } else if (sItemTextWalk != nullptr) {
+        AdvanceTestWalk(*sItemTextWalk, game, "item text walk");
     } else if (sEnemyWalk != nullptr) {
         AdvanceTestWalk(*sEnemyWalk, game, "enemy walk");
     } else if (sSaveMenu == nullptr || !sSaveMenu->Enabled()) {
@@ -1800,6 +1902,9 @@ void* HostFunction(const char* name) {
     if (service == "CommitSave") {
         return reinterpret_cast<void*>(CommitSave);
     }
+    if (service == "HasCommittedSave") {
+        return reinterpret_cast<void*>(HasCommittedSave);
+    }
     if (service == "Log") {
         return reinterpret_cast<void*>(LogFromGame);
     }
@@ -1922,6 +2027,10 @@ bool ParseOptions(int argc, char* argv[], Options& options) {
             options.assetReview = value;
         } else if (flag == "--asset-review-only") {
             options.assetReviewOnly = value;
+        } else if (flag == "--journey-walk") {
+            options.journeyScript = value;
+        } else if (flag == "--test-manage") {
+            options.manageTest = value;
         } else if (flag == "--share-walk-baseline") {
             options.shareWalkBaseline = value;
         } else if (flag == "--save-budget-ms" && std::atof(value.c_str()) > 0.0) {
@@ -1930,6 +2039,8 @@ bool ParseOptions(int argc, char* argv[], Options& options) {
             options.transitionWalk = value == "1";
         } else if (flag == "--transition-walk-only") {
             options.transitionWalkOnly = value;
+        } else if (flag == "--item-text-walk" && value == "oot") {
+            options.itemTextWalkGame = Oot;
         } else if (flag == "--enemy-walk" && (value == "oot" || value == "mm")) {
             options.enemyWalkGame = value == "mm" ? Mm : Oot;
         } else if (flag == "--enemy-walk-only") {
@@ -1959,6 +2070,23 @@ bool ParseOptions(int argc, char* argv[], Options& options) {
            (options.smokeResets == 0 || options.smokeNew >= 0);
 }
 
+// "copy:0:1" or "erase:0:0": the file select's own copy and erase, run before the save list is used.
+void RunManageTest(const std::string& request) {
+    std::istringstream fields(request);
+    std::string operation;
+    std::string from;
+    std::string to;
+    std::getline(fields, operation, ':');
+    std::getline(fields, from, ':');
+    std::getline(fields, to, ':');
+    try {
+        sSaveMenu->Manage(operation, std::atoi(from.c_str()), std::atoi(to.c_str()));
+        std::cout << "[fleet] manage test " << request << ": done" << std::endl;
+    } catch (const std::exception& error) {
+        std::cout << "[fleet] manage test " << request << ": " << error.what() << std::endl;
+    }
+}
+
 void CreateHostContext() {
     Ship::Context* context = Ship::Context::CreateUninitializedInstance("Fleet", "fleet", "fleetship.json");
     context->InitLogging();
@@ -1977,7 +2105,7 @@ bool AttachGames(const Options& options) {
         sGames[game].module = GameModule::Load(installs[game].first, installs[game].second, HostFunction);
         if (sGames[game].module == nullptr && sAttachProblems.empty()) {
             sAttachProblems.push_back(std::string(installs[game].second) + " could not be loaded from " +
-                                      installs[game].first + ".");
+                                      installs[game].first + ". The reason is in logs/Fleet.log.");
         }
     }
     if (sAttachProblems.empty()) {
@@ -2118,6 +2246,11 @@ int RunFleet(int argc, char* argv[]) {
 #ifndef _WIN32
     // OpenSSL writes to the Archipelago socket with write(), which raises SIGPIPE once the server hangs up.
     std::signal(SIGPIPE, SIG_IGN);
+    if (argc == 1) {
+        // The host keeps its config and logs in the working directory, which a desktop launcher leaves at home.
+        std::error_code ignored;
+        std::filesystem::current_path(InstallFolder(), ignored);
+    }
 #endif
     Options options;
     if (!ParseOptions(argc, argv, options)) {
@@ -2169,9 +2302,11 @@ int RunFleet(int argc, char* argv[]) {
     sAssetReview = options.assetReview;
     sAssetReviewOnly = options.assetReviewOnly;
     sShareWalkBaseline = options.shareWalkBaseline;
+    sJourneyScript = options.journeyScript;
     sTransitionWalkRequested = options.transitionWalk;
     sTransitionWalkOnly = options.transitionWalkOnly;
     sEnemyWalkGame = options.enemyWalkGame;
+    sItemTextWalkGame = options.itemTextWalkGame;
     sEnemyWalkSettings = options.enemyWalk;
     sSmokeName = options.smokeName;
     sSmokeNativeGeneration = options.smokeNativeGeneration;
@@ -2183,7 +2318,7 @@ int RunFleet(int argc, char* argv[]) {
         const std::filesystem::path directory = options.sessionDirectory.empty()
                                                     ? seedPath.parent_path() / (seedPath.stem().string() + ".fleet")
                                                     : std::filesystem::path(options.sessionDirectory);
-        sSession.Open(seedPath, directory, options.slot, options.smokeItems || options.smokeCycle);
+        OpenSession(seedPath, directory, options.slot);
         if (!options.explicitStart) {
             options.start = sSession.ResumeGame() == "mm" ? Mm : Oot;
         }
@@ -2211,7 +2346,7 @@ int RunFleet(int argc, char* argv[]) {
         options.start = options.mode == 2 ? Mm : Oot;
         // The archipelago mod registers its items as the games load, so the session must exist before they attach.
         if (sArchipelago->IsActive()) {
-            sSession.Open(sArchipelago->SeedPath(), sArchipelago->SessionDirectory(), 0);
+            OpenSession(sArchipelago->SeedPath(), sArchipelago->SessionDirectory(), 0);
             options.start = sSession.ResumeGame() == "mm" ? Mm : Oot;
         } else {
             sArchipelago.reset();
@@ -2242,6 +2377,9 @@ int RunFleet(int argc, char* argv[]) {
             const auto& module = sGames[IndexOf(game.c_str())].module;
             return module != nullptr ? module->Request(op, payload) : std::string{};
         });
+        if (!options.manageTest.empty()) {
+            RunManageTest(options.manageTest);
+        }
         if (options.smokeNew >= 0 && !options.smokeNativeGeneration) {
             sSaveMenu->Automate(options.smokeNew, options.smokeResume, !options.smokeName);
         }

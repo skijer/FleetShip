@@ -30,6 +30,28 @@ jobs:
           sudo apt-get install -y ninja-build libusb-1.0-0-dev libsdl2-dev libsdl2-net-dev libpng-dev libglew-dev \
             nlohmann-json3-dev libspdlog-dev libzip-dev zipcmp zipmerge ziptool libbz2-dev \
             libogg-dev libopus-dev libopusfile-dev libvorbis-dev libcurl4-openssl-dev
+      # The games load into this process and use its SDL2 and libzip, so both are the builds the games link against.
+      - name: Install the games' SDL2
+        if: runner.os == 'Linux'
+        run: |
+          wget -q https://github.com/libsdl-org/SDL/releases/download/release-2.30.3/SDL2-2.30.3.tar.gz
+          tar -xzf SDL2-2.30.3.tar.gz
+          cd SDL2-2.30.3
+          ./configure --enable-hidapi-libusb
+          make -j 4
+          sudo make install
+          sudo cp -av /usr/local/lib/libSDL* /lib/x86_64-linux-gnu/
+      - name: Install the games' libzip
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get remove -y libzip-dev
+          wget -q https://github.com/nih-at/libzip/releases/download/v1.10.1/libzip-1.10.1.tar.gz
+          tar -xzf libzip-1.10.1.tar.gz
+          cmake -S libzip-1.10.1 -B libzip-build -DENABLE_COMMONCRYPTO=OFF -DENABLE_GNUTLS=OFF -DENABLE_MBEDTLS=OFF \
+            -DENABLE_OPENSSL=OFF
+          cmake --build libzip-build --parallel
+          sudo cmake --install libzip-build
+          sudo cp -av /usr/local/lib/libzip* /lib/x86_64-linux-gnu/
       - name: Install tinyxml2
         if: runner.os == 'Linux'
         run: |
@@ -49,6 +71,11 @@ jobs:
           path: ~/AppData/Local/vcpkg/archives
           key: ${{ runner.os }}-vcpkg-${{ hashFiles('CMakeLists.txt', 'libultraship/cmake/automate-vcpkg.cmake') }}
           restore-keys: ${{ runner.os }}-vcpkg-
+      - name: Use the games' compiler
+        if: runner.os == 'Linux'
+        run: |
+          echo "CC=gcc-12" >> "$GITHUB_ENV"
+          echo "CXX=g++-12" >> "$GITHUB_ENV"
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build

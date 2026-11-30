@@ -99,6 +99,9 @@ inline bool IsBossGoalMet(const CwGoal& goal, bool ganonReachable, bool majoraRe
     return goal.either ? (ganonReachable || majoraReachable) : (ganonReachable && majoraReachable);
 }
 
+inline constexpr const char* kOotGoalCheck = "Ganon";
+inline constexpr const char* kMmGoalCheck = "Moon Majora Pot 01";
+
 // OOT takes the odd piece; -1 passes through so each game keeps its own slider.
 inline int CwOotPieces(int total) {
     return total < 0 ? -1 : total - total / 2;
@@ -1181,25 +1184,49 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
 
     // Both generators over-supply on purpose, so only junk may be sacrificed. RNG-free, so it cannot shift the stream.
     size_t trimmedTotal = 0, paddedTotal = 0;
+    std::string crowdedGame;
     {
         auto countFor = [](const std::vector<CwItem>& v, Game g) {
             return static_cast<size_t>(std::count_if(v.begin(), v.end(), [g](const CwItem& i) { return i.game == g; }));
         };
+        auto countChecksFor = [&](Game g) {
+            return static_cast<size_t>(std::count_if(allChecks.begin(), allChecks.end(), [g, zones](const CwCheck& c) {
+                const bool inZone = zones != nullptr && zones->InZone(c);
+                return (c.game == g) != inZone;
+            }));
+        };
+        // With few checks shuffled a game can hold more non-junk than checks; the other game's junk makes the room.
+        auto countSpillFor = [&](Game g) {
+            const size_t discardableCount = static_cast<size_t>(std::count_if(
+                junkItems.begin(), junkItems.end(), [g](const CwItem& i) { return i.game == g && i.discardable(); }));
+            const size_t nonJunkCount = countFor(advItems, g) + countFor(junkItems, g) - discardableCount;
+            const size_t ownChecks = countChecksFor(g);
+            return nonJunkCount > ownChecks ? nonJunkCount - ownChecks : size_t{ 0 };
+        };
+        const size_t ootSpill = countSpillFor(GAME_OOT);
+        const size_t mmSpill = countSpillFor(GAME_MM);
+        crowdedGame = ootSpill > 0 ? "OoT" : (mmSpill > 0 ? "MM" : "");
         std::string balanceLine;
         std::vector<std::string> trimNotes;
         for (Game g : { GAME_OOT, GAME_MM }) {
             const char* tag = (g == GAME_OOT ? "oot" : "mm");
-            const size_t checkCount =
-                static_cast<size_t>(std::count_if(allChecks.begin(), allChecks.end(), [g, zones](const CwCheck& c) {
-                    const bool inZone = zones != nullptr && zones->InZone(c);
-                    return (c.game == g) != inZone;
-                }));
+            const size_t checkCount = countChecksFor(g);
+            const size_t spillOut = (g == GAME_OOT ? ootSpill : mmSpill);
+            const size_t spillIn = (g == GAME_OOT ? mmSpill : ootSpill);
+            if (spillIn > checkCount + spillOut) {
+                result.error = std::string("cannot balance the ") + tag + " pool: the other game spills " +
+                               std::to_string(spillIn) + " non-junk item(s) into its " + std::to_string(checkCount) +
+                               " check(s); shuffle more checks or fewer items";
+                std::cerr << "[ComboShip] CrossWorldCombinedFill: " << result.error << "\n";
+                return result;
+            }
+            const size_t slotCount = checkCount + spillOut - spillIn;
             const size_t itemCount = countFor(advItems, g) + countFor(junkItems, g);
             size_t trimmed = 0, padded = 0;
 
-            if (itemCount > checkCount) {
+            if (itemCount > slotCount) {
                 // Total order (count desc, name asc), so hash iteration order cannot leak in.
-                const size_t surplus = itemCount - checkCount;
+                const size_t surplus = itemCount - slotCount;
                 std::unordered_map<std::string, int> avail;
                 for (const auto& i : junkItems)
                     if (i.game == g && i.discardable())
@@ -1220,7 +1247,8 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
                         result.error = std::string("cannot balance the ") + tag +
                                        " pool: " + std::to_string(surplus - k) +
                                        " surplus item(s) left and no discardable junk remains; only junk may be "
-                                       "discarded, so refusing to drop anything else";
+                                       "discarded, so refusing to drop anything else. Shuffle more checks or "
+                                       "fewer items";
                         std::cerr << "[ComboShip] CrossWorldCombinedFill: " << result.error << "\n";
                         return result;
                     }
@@ -1241,9 +1269,9 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
                     kept.push_back(std::move(i));
                 }
                 junkItems = std::move(kept);
-            } else if (itemCount < checkCount) {
+            } else if (itemCount < slotCount) {
                 // Never clone the other game's junk: its name would not resolve in this game's apply path.
-                const size_t deficit = checkCount - itemCount;
+                const size_t deficit = slotCount - itemCount;
                 const CwItem* src = nullptr;
                 for (const auto& i : junkItems)
                     if (i.game == g && i.discardable()) {
@@ -1270,7 +1298,8 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
             balanceLine += std::string(balanceLine.empty() ? "" : ", ") + tag +
                            " items=" + std::to_string(countFor(advItems, g) + countFor(junkItems, g)) +
                            "/checks=" + std::to_string(checkCount) + " (trimmed " + std::to_string(trimmed) +
-                           ", padded " + std::to_string(padded) + ")";
+                           ", padded " + std::to_string(padded) +
+                           (spillOut > 0 ? ", " + std::to_string(spillOut) + " spilled into the other game" : "") + ")";
         }
         std::cout << "[ComboShip] CrossWorldCombinedFill: pool balance — " << balanceLine << " (forced "
                   << forcedPlacements.size() << ")\n";
@@ -1436,23 +1465,33 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
         std::unordered_set<std::string> ootReachable, mmReachable;
         // Latched: once OOT can reach the portal it stays open.
         bool portalOpen = !portalGated || mmStart;
+        const bool isMmOpenFromStart = mmStart || ootAccess == OotAccess::NO_LOGIC;
+        CrossDungeon::JointSearch search(ootOracle, mmOracle, queryReachable);
         std::vector<std::string> ootSeen, mmSeen;
+        std::optional<std::vector<std::string>> ootQueried, mmQueried;
+        std::unordered_set<std::string> ootNative, mmNative;
+        bool isOotPortalOpen = false;
         for (;;) {
             SharedOwnedViews(sharedGroups, ootOwned, mmOwned, ootSeen, mmSeen);
             if (crossDungeon) {
-                const bool isMmOpenFromStart = mmStart || ootAccess == OotAccess::NO_LOGIC;
                 const MmOverworld mmOverworld = ResolveMmOverworld(isMmOpenFromStart, mmEntryItems, mmSeen);
-                auto joint =
-                    CrossDungeon::QueryJoint(ootOracle, mmOracle, ootSeen, mmSeen, mmOverworld, queryReachable);
+                auto joint = search.Advance(ootSeen, mmSeen, mmOverworld);
                 ootReachable = std::move(joint.oot);
                 mmReachable = std::move(joint.mm);
             } else {
-                ootReachable = queryReachable(ootOracle, ootSeen);
-                // Read before any MM check is credited, so the portal is never proven by an item behind it.
-                if (!portalOpen) {
-                    portalOpen = ootOracle.GetPortalOpen() != 0 && OwnsMmEntryItems(mmEntryItems, mmSeen);
+                if (ootQueried != ootSeen) {
+                    ootNative = queryReachable(ootOracle, ootSeen);
+                    isOotPortalOpen = ootOracle.GetPortalOpen() != 0;
+                    ootQueried = ootSeen;
                 }
-                mmReachable = portalOpen ? queryReachable(mmOracle, mmSeen) : std::unordered_set<std::string>{};
+                ootReachable = ootNative;
+                // Read before any MM check is credited, so the portal is never proven by an item behind it.
+                portalOpen = portalOpen || (isOotPortalOpen && OwnsMmEntryItems(mmEntryItems, mmSeen));
+                if (portalOpen && mmQueried != mmSeen) {
+                    mmNative = queryReachable(mmOracle, mmSeen);
+                    mmQueried = mmSeen;
+                }
+                mmReachable = portalOpen ? mmNative : std::unordered_set<std::string>{};
             }
             // The forest branch opens only its stump, independently of the main portal.
             MagicMirrorShuffle::AddOotRoute(ootReachable, mmReachable);
@@ -1573,12 +1612,15 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
             continue;
         }
 
-        // Under NO_LOGIC only MM advancement is assumed-filled; OOT advancement rides the junk fast-fill.
+        // Under NO_LOGIC only MM advancement and confined songs/rewards (whose slots may be in MM) are
+        // assumed-filled; the rest of the OOT advancement rides the fast-fill.
         std::vector<CwItem> toPlace;
+        std::vector<CwItem> ootFastFill;
         if (ootAccess == OotAccess::NO_LOGIC) {
-            for (const auto& it : advRest)
-                if (it.game == GAME_MM)
-                    toPlace.push_back(it);
+            for (const auto& it : advRest) {
+                const bool isFreeOot = it.game == GAME_OOT && !policy.IsPlacedBeforeTheRest(it);
+                (isFreeOot ? ootFastFill : toPlace).push_back(it);
+            }
         } else {
             toPlace = advRest;
         }
@@ -1726,9 +1768,24 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
         // Fast-fill makes no oracle calls; relaxed OOT advancement placed here is tolerated if unreachable.
         std::vector<CwItem> fastFillItems = junkItems;
         if (ootAccess == OotAccess::NO_LOGIC) {
-            for (const auto& it : advRest)
-                if (it.game == GAME_OOT)
-                    fastFillItems.push_back(it);
+            // Only OOT checks are free under NO_LOGIC; an MM check can wall off an item MM's own logic needs.
+            std::vector<size_t> freeOotChecks;
+            for (size_t ci = 0; ci < allChecks.size(); ++ci) {
+                if (allChecks[ci].game == GAME_OOT && !filledChecks.count(checkKey(allChecks[ci]))) {
+                    freeOotChecks.push_back(ci);
+                }
+            }
+            for (const CwItem& item : ootFastFill) {
+                const auto free = std::find_if(freeOotChecks.begin(), freeOotChecks.end(),
+                                               [&](size_t ci) { return policy.Allows(allChecks[ci], item); });
+                if (free == freeOotChecks.end()) {
+                    fastFillItems.push_back(item);
+                    continue;
+                }
+                placements.push_back({ allChecks[*free], item });
+                filledChecks.insert(checkKey(allChecks[*free]));
+                freeOotChecks.erase(free);
+            }
         }
         fastFillItems.insert(fastFillItems.end(), relaxedToJunk.begin(), relaxedToJunk.end());
         cwShuffle(fastFillItems, rng);
@@ -1747,6 +1804,7 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
                     }
                 }
                 if (allowed.empty()) {
+                    policy.ReleaseToAnywhere(item);
                     unrestricted.push_back(item);
                     continue;
                 }
@@ -1773,7 +1831,7 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
             placements.push_back({ allChecks[ci], fastFillItems[ji++] });
             filledChecks.insert(checkKey(allChecks[ci]));
         }
-        // Items equal checks per game after balancing, so any leftover is an arithmetic bug; nothing is discarded here.
+        // Items equal checks in total after balancing, so any leftover is an arithmetic bug; nothing is discarded here.
         size_t unfilled = 0;
         for (const auto& c : allChecks)
             if (!filledChecks.count(checkKey(c)))
@@ -1888,8 +1946,8 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
                 }
             }
         }
-        bool goalOk = (ootAccess != OotAccess::BEATABLE_ONLY) ||
-                      (goal.hunt ? reachablePieces >= goal.required : IsBossGoalMet(goal, ootWin, mmWin));
+        const bool isGoalReachable = goal.hunt ? reachablePieces >= goal.required : IsBossGoalMet(goal, ootWin, mmWin);
+        bool goalOk = (ootAccess != OotAccess::BEATABLE_ONLY) || isGoalReachable;
         bool needRetry = mmAdvUnreachable > 0 || (ootAccess == OotAccess::ALL_REACHABLE && ootAdvUnreachable > 0) ||
                          (ootAccess == OotAccess::BEATABLE_ONLY && !goalOk);
         if (needRetry) {
@@ -1917,6 +1975,19 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
                            " unreachable checks) — reroll for a new entrance layout";
             return result;
         }
+        // Every item is reachable here, so an unreachable goal is layout-driven (e.g. a cross-dungeon layout
+        // that walls off the Moon): only a new seed fixes it. A solo fill has one game and its own goal.
+        const auto hasChecksOf = [&](Game game) {
+            return std::any_of(allChecks.begin(), allChecks.end(), [&](const CwCheck& c) { return c.game == game; });
+        };
+        const bool isCombo = hasChecksOf(GAME_OOT) && hasChecksOf(GAME_MM);
+        if (ootAccess == OotAccess::ALL_REACHABLE && isCombo && !isGoalReachable) {
+            std::cerr << "[ComboShip] CrossWorldCombinedFill: goal unreachable with every item (ganon=" << ootWin
+                      << " majora=" << mmWin << " pieces=" << reachablePieces << "/" << goal.required << ", pass "
+                      << pass << ") — rerolling seed\n";
+            result.error = "the goal is unreachable with every item — reroll for a new layout";
+            return result;
+        }
         // An MM start frees the OOT root, so a strayed itemless player must always be able to walk back in.
         if (mmStart && portalGated && !ootClosedFixpoint(placements, {}).portalOpen) {
             lastPassError = "MM start: the OOT->MM portal is not re-openable from an empty OOT start";
@@ -1942,6 +2013,9 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
     if (!fillOk) {
         result.error = "assumed fill failed after " + std::to_string(kMaxPasses) +
                        " passes; last cause: " + (lastPassError.empty() ? "unknown (see log)" : lastPassError);
+        if (!crowdedGame.empty()) {
+            result.error += ". " + crowdedGame + " shuffles more items than checks: shuffle more checks or fewer items";
+        }
         return result;
     }
 

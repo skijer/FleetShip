@@ -751,7 +751,8 @@ bool LayOutCrossEntrances(Fill& fill, const Options& options) {
     try {
         fill.crossDungeonSeed =
             ComboRando::CrossDungeon::GenerateValidatedSeed(sCrossDungeons, enabled, fill.masterSeed, fill.ootDump,
-                                                            fill.mmDump, fill.ootOracle, fill.mmOracle, fill.mmStart);
+                                                            fill.mmDump, fill.ootOracle, fill.mmOracle, fill.mmStart,
+                                                            options.goal);
         if (!options.passages.empty()) {
             if (!fill.crossDungeonSeed.is_object()) {
                 fill.crossDungeonSeed = { { "enabled", false } };
@@ -1439,7 +1440,7 @@ int CheckSeedFile(const Options& options) {
                                     { "summary", report.summary } };
     std::cout << result.dump(2) << "\n";
     if (!options.outputPath.empty()) {
-        std::ofstream(options.outputPath) << result.dump(2);
+        std::ofstream(options.outputPath, std::ios::binary) << result.dump(2);
     }
     return report.failures.empty() ? 0 : 1;
 }
@@ -1506,6 +1507,9 @@ int ExportArchipelago(const Fill& fill, const Options& options) {
     const ComboRando::Archipelago::ExportResult result = ComboRando::Archipelago::BuildExport(input);
     if (!result.error.empty()) {
         std::cerr << "[fleet-seedgen] Archipelago export failed: " << result.error << "\n";
+        if (!options.outputPath.empty()) {
+            std::ofstream(options.outputPath, std::ios::binary) << fill.result.spoilerJson;
+        }
         return 1;
     }
     EnterStage(GenerationStage::Saving);
@@ -1625,7 +1629,7 @@ int GenerateSeed(int argc, char* argv[]) {
               << " OoT and " << spoiler["mm"]["placements"].size() << " MM placements, " << spoiler["foreign"].size()
               << " across games\n";
     if (!options.outputPath.empty()) {
-        std::ofstream(options.outputPath) << spoiler.dump(2);
+        std::ofstream(options.outputPath, std::ios::binary) << spoiler.dump(2);
     }
     return 0;
 }

@@ -18,7 +18,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/x64/$<CONFIG>")
 
-find_package(nlohmann_json 3.11 QUIET)
+# libultraship's symbols carry the nlohmann_json version, and the games link against the installed package.
+find_package(nlohmann_json QUIET)
 if(NOT nlohmann_json_FOUND)
     include(FetchContent)
     FetchContent_Declare(nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
@@ -50,6 +51,15 @@ if(FLEET_BUILD_HOST)
     set(GFX_DEBUG_DISASSEMBLER ON)
     add_compile_definitions(CONTROLLERBUTTONS_T=uint32_t)
     include(cmake/lus-cvars.cmake)
+    # A game hands its log formatter to the host's logger, so the host and both games must build against one spdlog.
+    # This is Shipwright's rule: a system spdlog older than 1.10 is replaced by the same fetched release.
+    find_package(spdlog 1.10 QUIET)
+    if(NOT spdlog_FOUND)
+        include(FetchContent)
+        FetchContent_Declare(spdlog GIT_REPOSITORY https://github.com/gabime/spdlog.git GIT_TAG v1.16.0
+                             OVERRIDE_FIND_PACKAGE)
+        FetchContent_MakeAvailable(spdlog)
+    endif()
     add_subdirectory(libultraship ${CMAKE_BINARY_DIR}/libultraship SYSTEM)
     find_package(libzip CONFIG REQUIRED)
     target_compile_definitions(libultraship PUBLIC INCLUDE_MPQ_SUPPORT)

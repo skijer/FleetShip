@@ -3,8 +3,12 @@
 For three launcher choices (Share All, Unshare All and a mixed one) it turns a shared.json into generator arguments
 with the launcher's own code, generates the same seed number with each, and checks every seed: the families and
 pairs it shares, the pairs today's mods must form (combo/tests/data/fleet_mod_pairs.json) and the copies the fill
-kept. With --walk it then plays each seed hidden: every shareable item is given in one game and looked for in the
-other. Run it from a copy of the install when someone is playing on the real one.
+kept. Unshare All unshares every pair the install forms today, as the launcher learns them from the pool, and its
+seed fails if a mod pair still crosses games. With --walk it then plays each seed hidden: every shareable item is
+given in one game and looked for in the other, and Link then travels back and forth with nothing new given. Each
+arrival's inventory is compared with that game's first snapshot, the giving game's taken before the first switch,
+so an item a game switch doubled or lost is reported. The walk needs the test mod that answers the inventory
+snapshot in both games. Run it from a copy of the install when someone is playing on the real one.
 """
 
 import argparse
@@ -51,7 +55,17 @@ def share_arguments(install, choices_file, baseline, output):
     return arguments
 
 
-def list_choices(install, baseline, output):
+def request_pool_pairs(install, settings, seed, output):
+    """The keys of the pairs today's mods form, which the launcher's Shared Items list reads from the pool."""
+    pool = output / "pool.json"
+    command = worker(install, "--settings", str(settings), "--seed", str(seed), "--start", "oot", "--shared", "all",
+                     "--pool", str(pool))
+    if run(command, output / "pool.log", GENERATION_TIMEOUT) != 0 or not pool.exists():
+        raise RuntimeError(f"no item pool, see {output / 'pool.log'}")
+    return [pair["key"] for pair in json.loads(pool.read_text(encoding="utf-8"))["pairs"]]
+
+
+def list_choices(install, baseline, output, pool_keys):
     """The three launcher states as shared.json files, built the way the buttons leave them."""
     share_all = output / "all.choices.json"
     share_all.write_text(json.dumps({"unsharedFamilies": [], "unsharedPairs": []}), encoding="utf-8")
@@ -59,7 +73,8 @@ def list_choices(install, baseline, output):
     option_keys = options[options.index("--shared") + 1].split(",") if "--shared" in options else []
     pair_keys = [pair["key"] for pair in json.loads(baseline.read_text(encoding="utf-8"))["pairs"]]
     unshare_all = output / "none.choices.json"
-    unshare_all.write_text(json.dumps({"unsharedFamilies": option_keys, "unsharedPairs": [],
+    unshare_all.write_text(json.dumps({"unsharedFamilies": option_keys,
+                                       "unsharedPairs": sorted(set(pair_keys) | set(pool_keys)),
                                        "pendingBulkShare": False}), encoding="utf-8")
     mixed = output / "mixed.choices.json"
     mixed.write_text(json.dumps({"unsharedFamilies": option_keys[::2], "unsharedPairs": pair_keys[::2]}),
@@ -97,18 +112,23 @@ def walk(install, seed_file, source, baseline, output):
 def summarize_walk(records_file):
     if not records_file.exists():
         return "no records"
-    records = [json.loads(line) for line in records_file.read_text(encoding="utf-8").splitlines() if line]
+    lines = [json.loads(line) for line in records_file.read_text(encoding="utf-8").splitlines() if line]
+    records = [line for line in lines if "item" in line]
+    switch_changes = [f"{line['game']} after switch {line['arrival']}: {change}" for line in lines
+                      if "arrival" in line for change in line["changes"]]
     shared = sum(record["shared"] for record in records)
     failed = [f"{record['item']}: {record['problem']}" for record in records if not record["passed"]]
     unconfirmed = [record["twin"] for record in records if record.get("ownershipUnconfirmed")]
     side_effects = [record["twin"] for record in records if record.get("ownedWithoutDelivery")]
-    lines = [f"{len(records)} items ({shared} shared), {len(failed)} failed"]
-    lines += [f"      FAIL {failure}" for failure in failed]
+    summary = [f"{len(records)} items ({shared} shared), {len(failed)} failed, "
+               f"{len(switch_changes)} inventory changes on game switches"]
+    summary += [f"      FAIL {failure}" for failure in failed]
+    summary += [f"      SWITCH {change}" for change in switch_changes]
     if unconfirmed:
-        lines.append(f"      received, owning not readable: {', '.join(unconfirmed)}")
+        summary.append(f"      received, owning not readable: {', '.join(unconfirmed)}")
     if side_effects:
-        lines.append(f"      unshared but owned through another gift: {', '.join(side_effects)}")
-    return "\n".join(lines)
+        summary.append(f"      unshared but owned through another gift: {', '.join(side_effects)}")
+    return "\n".join(summary)
 
 
 def main():
@@ -129,7 +149,7 @@ def main():
     baseline = args.baseline.resolve()
 
     failures = 0
-    choices = list_choices(install, baseline, output)
+    choices = list_choices(install, baseline, output, request_pool_pairs(install, settings, args.seed, output))
     reference = output / "none.json"
     for mode, choices_file in choices.items():
         arguments = share_arguments(install, choices_file, baseline, output)

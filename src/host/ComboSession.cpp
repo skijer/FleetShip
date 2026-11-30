@@ -7,7 +7,9 @@
 #include <map>
 #include <utility>
 #include <stdexcept>
+#include <thread>
 
+#include "SaveDiff.h"
 #include "rando/CrossForeign.h"
 
 #ifdef _WIN32
@@ -16,12 +18,14 @@
 
 namespace {
 
-void WriteJson(const std::filesystem::path& path, const nlohmann::json& value) {
+constexpr int kCompact = -1;
+
+void WriteJson(const std::filesystem::path& path, const nlohmann::json& value, int indent = 2) {
     const std::filesystem::path temporary = path.string() + ".tmp";
     {
         std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
         stream.exceptions(std::ios::badbit | std::ios::failbit);
-        stream << value.dump(2);
+        stream << value.dump(indent);
         stream.flush();
     }
 #ifdef _WIN32
@@ -37,6 +41,86 @@ bool IsGame(const std::string& game) {
     return game == "oot" || game == "mm";
 }
 
+constexpr const char* kStagingSuffix = ".tmp";
+constexpr const char* kPreviousSuffix = ".previous";
+constexpr const char* kDamagedSuffix = ".damaged";
+constexpr const char* kRejectedMark = "_invalid_";
+
+std::filesystem::path WithSuffix(const std::filesystem::path& path, const std::string& suffix) {
+    return path.string() + suffix;
+}
+
+bool IsTemporaryFile(const std::filesystem::path& file) {
+    return file.extension() == ".tmp" || file.extension() == ".temp";
+}
+
+// A game can finish a save while its folder is copied: its temporary file is never part of a save and may vanish.
+void CopySaveTree(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::filesystem::create_directories(to);
+    if (!std::filesystem::exists(from)) {
+        return;
+    }
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(from)) {
+        const std::filesystem::path target = to / entry.path().lexically_relative(from);
+        if (entry.is_directory()) {
+            std::filesystem::create_directories(target);
+        } else if (!IsTemporaryFile(entry.path())) {
+            std::filesystem::copy_file(entry.path(), target, std::filesystem::copy_options::overwrite_existing);
+        }
+    }
+}
+
+// A scanner holding a file open refuses the rename of its folder for a moment.
+void RenameFolder(const std::filesystem::path& from, const std::filesystem::path& to) {
+    constexpr int kAttempts = 50;
+    std::error_code error;
+    for (int attempt = 0; attempt < kAttempts; attempt++) {
+        std::filesystem::rename(from, to, error);
+        if (!error) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    throw std::filesystem::filesystem_error("could not commit the Fleet saves", from, to, error);
+}
+
+// A power cut can leave a just-written file empty or zero-filled at its full size.
+bool IsBlankFile(const std::filesystem::path& file) {
+    std::ifstream stream(file, std::ios::binary);
+    const int first = stream.get();
+    return std::filesystem::exists(file) && (first == std::char_traits<char>::eof() || first == 0);
+}
+
+bool HasBlankSave(const std::filesystem::path& snapshot, int slot) {
+    return IsBlankFile(SaveDiff::FindSaveFile("oot", snapshot / "oot", slot)) ||
+           IsBlankFile(SaveDiff::FindSaveFile("mm", snapshot / "mm", slot)) || IsBlankFile(snapshot / "obtained.json");
+}
+
+std::filesystem::path FindFreeName(const std::filesystem::path& wanted) {
+    std::filesystem::path free = wanted;
+    for (int copy = 2; std::filesystem::exists(free); copy++) {
+        free = WithSuffix(wanted, "-" + std::to_string(copy));
+    }
+    return free;
+}
+
+// Saves a game build rejected and renamed stay out of every later snapshot, kept beside it for recovery.
+void SetAsideRejectedSaves(const std::filesystem::path& saves, const std::filesystem::path& rejected) {
+    std::error_code error;
+    std::vector<std::filesystem::path> found;
+    for (const auto& entry : std::filesystem::directory_iterator(saves, error)) {
+        if (entry.path().filename().string().find(kRejectedMark) != std::string::npos) {
+            found.push_back(entry.path());
+        }
+    }
+    for (const std::filesystem::path& file : found) {
+        std::filesystem::create_directories(rejected, error);
+        if (!std::filesystem::exists(rejected / file.filename())) {
+            std::filesystem::rename(file, rejected / file.filename(), error);
+        }
+    }
+}
+
 // RebuildDeliveries runs on every check; copying these seed sections per item made it grow with progress.
 const nlohmann::json& SeedArray(const nlohmann::json& seed, const char* key) {
     static const nlohmann::json kEmpty = nlohmann::json::array();
@@ -48,6 +132,21 @@ const nlohmann::json& SeedObject(const nlohmann::json& seed, const char* key) {
     static const nlohmann::json kEmpty = nlohmann::json::object();
     const auto found = seed.find(key);
     return found != seed.end() ? *found : kEmpty;
+}
+
+// The Fleet export a multiworld seed was composed from, and null for any other seed.
+nlohmann::json FindExportIdentity(const nlohmann::json& seed) {
+    const auto exported = seed.is_object() ? seed.find("archipelago") : seed.end();
+    if (exported == seed.end() || !exported->is_object() || !exported->contains("exportId")) {
+        return nlohmann::json();
+    }
+    return nlohmann::json::array({ exported->at("exportId"), seed.value("masterSeed", nlohmann::json()) });
+}
+
+// A multiworld's seed is composed again on every connection, and a newer Fleet may word the same seed differently.
+bool IsSameSeed(const nlohmann::json& stored, const nlohmann::json& seed) {
+    const nlohmann::json identity = FindExportIdentity(seed);
+    return stored == seed || (!identity.is_null() && identity == FindExportIdentity(stored));
 }
 
 using ForeignIndex = std::map<std::pair<std::string, std::string>, const nlohmann::json*>;
@@ -98,11 +197,11 @@ void ComboSession::Open(const std::filesystem::path& seedPath, const std::filesy
     }
     mDirectory = std::filesystem::absolute(directory).lexically_normal();
     const auto storedSeed = mDirectory / "seed.json";
-    if (std::filesystem::exists(storedSeed) && nlohmann::json::parse(std::ifstream(storedSeed)) != seed) {
+    if (std::filesystem::exists(storedSeed) && !IsSameSeed(nlohmann::json::parse(std::ifstream(storedSeed)), seed)) {
         throw std::invalid_argument("Fleet session belongs to a different seed; choose another --session folder");
     }
     std::filesystem::create_directories(mDirectory);
-    WriteJson(storedSeed, seed);
+    WriteJson(storedSeed, seed, kCompact);
     mSeed = seed;
     mDescription = nlohmann::json{ { "seed", seed }, { "slot", slot }, { "runtimeTests", runtimeTests } }.dump();
     for (const char* game : { "oot", "mm" }) {
@@ -114,6 +213,7 @@ void ComboSession::Open(const std::filesystem::path& seedPath, const std::filesy
         mSaveDirectories[game] = folder.string();
     }
     mDirectory /= "slot" + std::to_string(slot);
+    mSlot = slot;
     RestoreCommitted();
     mObtained.clear();
     mClearedGames.clear();
@@ -180,29 +280,59 @@ void ComboSession::CommitIfRequested() {
 
 void ComboSession::Commit() const {
     const auto committed = CommittedDirectory();
-    const std::filesystem::path staging = committed.string() + ".tmp";
+    const std::filesystem::path staging = WithSuffix(committed, kStagingSuffix);
+    const std::filesystem::path previous = WithSuffix(committed, kPreviousSuffix);
     std::filesystem::remove_all(staging);
-    std::filesystem::create_directories(staging);
     for (const char* game : { "oot", "mm" }) {
-        std::filesystem::copy(mDirectory / game, staging / game, std::filesystem::copy_options::recursive);
+        CopySaveTree(mDirectory / game, staging / game);
     }
     if (std::filesystem::exists(mDirectory / "obtained.json")) {
         std::filesystem::copy_file(mDirectory / "obtained.json", staging / "obtained.json");
     }
-    std::filesystem::remove_all(committed);
-    std::filesystem::rename(staging, committed);
+    // The snapshot being replaced stays whole under another name: a crash or power cut never leaves the slot bare.
+    std::filesystem::remove_all(previous);
+    if (std::filesystem::exists(committed)) {
+        RenameFolder(committed, previous);
+    }
+    RenameFolder(staging, committed);
+}
+
+// A commit cut short between its two renames, or a snapshot a power cut blanked, falls back to the one before.
+void ComboSession::RecoverCommitted() const {
+    const auto committed = CommittedDirectory();
+    const std::filesystem::path previous = WithSuffix(committed, kPreviousSuffix);
+    if (!std::filesystem::exists(previous)) {
+        return;
+    }
+    if (!std::filesystem::exists(committed)) {
+        RenameFolder(previous, committed);
+        return;
+    }
+    if (HasBlankSave(committed, mSlot) && !HasBlankSave(previous, mSlot)) {
+        RenameFolder(committed, FindFreeName(WithSuffix(committed, kDamagedSuffix)));
+        RenameFolder(previous, committed);
+    }
+}
+
+bool ComboSession::HasCommittedSave(const std::string& game) const {
+    return Enabled() && IsGame(game) &&
+           std::filesystem::exists(SaveDiff::FindSaveFile(game, CommittedDirectory() / game, mSlot));
 }
 
 void ComboSession::RestoreCommitted() const {
     const auto committed = CommittedDirectory();
+    RecoverCommitted();
     // Open runs first, before any play: a never-saved slot's starting point becomes what a reset returns to.
     if (!std::filesystem::exists(committed)) {
         Commit();
         return;
     }
     for (const char* game : { "oot", "mm" }) {
+        const std::filesystem::path saves = std::string(game) == "oot" ? "Save" : "saves";
+        SetAsideRejectedSaves(committed / game / saves, mDirectory / "rejected" / game);
+        SetAsideRejectedSaves(mDirectory / game / saves, mDirectory / "rejected" / game);
         std::filesystem::remove_all(mDirectory / game);
-        std::filesystem::copy(committed / game, mDirectory / game, std::filesystem::copy_options::recursive);
+        CopySaveTree(committed / game, mDirectory / game);
     }
     std::filesystem::remove(mDirectory / "obtained.json");
     if (std::filesystem::exists(committed / "obtained.json")) {

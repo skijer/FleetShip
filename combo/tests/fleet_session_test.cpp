@@ -1,5 +1,7 @@
 #include "ComboSession.h"
 #include "CrossDungeonRuntime.h"
+#include "SlotFiles.h"
+#include "SlotLock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -162,6 +164,196 @@ void VerifyCloseAndReopen(const std::filesystem::path& folder) {
     Require(nlohmann::json::parse(session.Deliveries("mm")).empty(), "close: another slot inherited a pickup");
 }
 
+void WriteText(const std::filesystem::path& file, const std::string& text) {
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+
+std::string ReadText(const std::filesystem::path& file) {
+    std::ifstream stream(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+std::filesystem::path WriteSlotSeed(const std::filesystem::path& folder) {
+    const nlohmann::json seed = {
+        { "fileType", "ComboShipRandomizer" },
+        { "startingGame", "OOT" },
+        { "oot", { { "settings", nlohmann::json::object() }, { "placements", { { "Chest", "Hookshot" } } } } },
+        { "mm", { { "settings", nlohmann::json::object() }, { "placements", { { "Pot", "Bow" } } } } },
+        { "foreign", nlohmann::json::array() }
+    };
+    const auto seedPath = folder / "slot-seed.json";
+    std::ofstream(seedPath) << seed;
+    return seedPath;
+}
+
+// A copied slot once kept its saves under the source's file number in the snapshot that opening restores.
+void VerifySlotCopy(const std::filesystem::path& folder) {
+    const auto seedPath = WriteSlotSeed(folder);
+    const auto source = folder / "copy-source";
+    const auto target = folder / "copy-target";
+    ComboSession played;
+    played.Open(seedPath, source, 0);
+    WriteText(source / "slot0" / "oot" / "Save" / "file1.sav", "oot saved");
+    WriteText(source / "slot0" / "mm" / "saves" / "file1.json", "mm saved");
+    Require(played.ReportObtained("oot", "Chest"), "copy: pickup rejected");
+    played.SetActiveGame("mm");
+    played.RequestCommit();
+    played.Close();
+    WriteText(source / "slot0" / "oot" / "Save" / "file1.sav", "never committed");
+    std::filesystem::create_directories(target);
+    std::filesystem::copy_file(source / "seed.json", target / "seed.json");
+    SlotFiles::CopySlot(source / "slot0", target / "slot2", 0, 2);
+    ComboSession copy;
+    copy.Open(seedPath, target, 2);
+    Require(ReadText(target / "slot2" / "oot" / "Save" / "file3.sav") == "oot saved", "copy: OoT save was lost");
+    Require(ReadText(target / "slot2" / "mm" / "saves" / "file3.json") == "mm saved", "copy: MM save was lost");
+    Require(!std::filesystem::exists(target / "slot2" / "oot" / "Save" / "file1.sav"),
+            "copy: a save kept the source's file number");
+    Require(copy.HasCommittedSave("oot") && copy.HasCommittedSave("mm"), "copy: the snapshot holds no saves");
+    Require(copy.ObtainedChecks().size() == 1 && copy.ResumeGame() == "mm", "copy: the item record was lost");
+    Require(ReadText(source / "slot0" / "committed" / "oot" / "Save" / "file1.sav") == "oot saved",
+            "copy: the source slot changed");
+}
+
+void VerifyOrphanRuns(const std::filesystem::path& folder) {
+    using namespace SlotFiles;
+    const Path saves = folder / "prune root";
+    const Path kept = saves / "slot0" / "kept";
+    const Path erased = saves / "slot0" / "erased";
+    const Path abandoned = saves / "slot1" / "abandoned";
+    const Path unknown = saves / "slot1" / "unknown";
+    for (const Path& run : { kept, erased, unknown }) {
+        WriteText(run / "seed.json", "{}");
+        WriteText(run / "session" / "slot0" / "oot" / "Save" / "file1.sav", "saved");
+    }
+    WriteText(abandoned / "seed.json", "{}");
+    MarkRunErased(erased);
+    const Json slots = {
+        { "0", { { "seed", (kept / "seed.json").string() }, { "session", (kept / "session").string() } } }
+    };
+    const auto past = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+    const auto future = std::filesystem::file_time_type::clock::now() + std::chrono::hours(1);
+    Require(FindOrphanRuns(saves, slots, past).empty(), "prune: a fresh run was called orphaned");
+    const auto orphans = FindOrphanRuns(saves, slots, future);
+    const auto isOrphan = [&orphans](const Path& run) {
+        return std::find(orphans.begin(), orphans.end(), run.lexically_normal()) != orphans.end();
+    };
+    Require(isOrphan(erased) && isOrphan(abandoned), "prune: an erased or never-played run was kept forever");
+    Require(!isOrphan(kept), "prune: a listed slot's run was called orphaned");
+    Require(!isOrphan(unknown), "prune: a run holding saves nobody erased was called orphaned");
+    Require(FindOrphanRuns(saves, Json::object(), future).empty(), "prune: an empty save list pruned runs");
+    Require(FindOrphanRuns(saves, Json(), future).empty(), "prune: an unread save list pruned runs");
+    Json outside = slots;
+    WriteText(folder / "elsewhere" / "slot2" / "run" / "seed.json", "{}");
+    outside["2"] = { { "seed", (folder / "elsewhere" / "slot2" / "run" / "seed.json").string() },
+                     { "session", (folder / "elsewhere" / "slot2" / "run" / "session").string() } };
+    Require(FindOrphanRuns(saves, outside, future).empty(), "prune: a slot outside the saves folder allowed pruning");
+    Json missing = slots;
+    missing["1"] = { { "seed", (saves / "slot1" / "gone" / "seed.json").string() },
+                     { "session", (saves / "slot1" / "gone" / "session").string() } };
+    Require(FindOrphanRuns(saves, missing, future).empty(), "prune: a slot whose files are missing allowed pruning");
+    const Json moved = { { "0",
+                           { { "seed", "C:\\Old Place\\saves\\fleet\\slot0\\kept\\seed.json" },
+                             { "session", "/old place/saves/fleet/slot0/kept/session" } } } };
+    Require(FindOrphanRuns(saves, moved, future).empty(), "prune: a save list from before a move allowed pruning");
+    const Json relocated = RelocateSlots(saves, moved);
+    Require(Path(relocated.at("0").at("seed").get<std::string>()).lexically_normal() ==
+                (kept / "seed.json").lexically_normal(),
+            "move: the seed was not found in the moved saves folder");
+    Require(Path(relocated.at("0").at("session").get<std::string>()).lexically_normal() ==
+                (kept / "session").lexically_normal(),
+            "move: the session was not found in the moved saves folder");
+    Require(!isOrphan(kept) && FindOrphanRuns(saves, relocated, future).size() == 2,
+            "move: the relocated save list no longer protects its run");
+    WriteText(saves / "slots.json", Json{ { "7", slots.at("0") } }.dump());
+    bool isRejected = false;
+    try {
+        ReadSlots(saves / "slots.json");
+    } catch (const std::runtime_error&) { isRejected = true; }
+    Require(isRejected, "an invalid save list was accepted");
+}
+
+void VerifyCommitRecovery(const std::filesystem::path& folder) {
+    const auto seedPath = WriteSlotSeed(folder);
+    const auto slot = folder / "recover" / "slot0";
+    const auto save = slot / "oot" / "Save" / "file1.sav";
+    const auto committed = slot / "committed";
+    ComboSession session;
+    session.Open(seedPath, folder / "recover", 0);
+    Require(!session.HasCommittedSave("oot"), "recover: an unsaved game claims a committed save");
+    WriteText(save, "first");
+    WriteText(slot / "oot" / "Save" / "file1.sav.temp", "half written");
+    session.RequestCommit();
+    session.CommitIfRequested();
+    Require(session.HasCommittedSave("oot") && !session.HasCommittedSave("mm"), "recover: wrong committed saves");
+    Require(!std::filesystem::exists(committed / "oot" / "Save" / "file1.sav.temp"),
+            "recover: a game's temporary file entered the snapshot");
+    WriteText(save, "second");
+    session.RequestCommit();
+    session.Close();
+    Require(ReadText(slot / "committed.previous" / "oot" / "Save" / "file1.sav") == "first",
+            "recover: the snapshot before the last commit was not kept");
+    std::filesystem::remove_all(committed);
+    session.Open(seedPath, folder / "recover", 0);
+    Require(ReadText(save) == "first", "recover: a commit cut short lost the slot");
+    WriteText(save, "third");
+    session.RequestCommit();
+    session.Close();
+    WriteText(committed / "mm" / "saves" / "file1_invalid_1.json", "rejected by an older build");
+    session.Open(seedPath, folder / "recover", 0);
+    Require(ReadText(slot / "rejected" / "mm" / "file1_invalid_1.json") == "rejected by an older build",
+            "recover: a rejected save was not kept aside");
+    Require(!std::filesystem::exists(slot / "mm" / "saves" / "file1_invalid_1.json") &&
+                !std::filesystem::exists(committed / "mm" / "saves" / "file1_invalid_1.json"),
+            "recover: a rejected save stayed among the live saves");
+    session.Close();
+    WriteText(committed / "oot" / "Save" / "file1.sav", "");
+    session.Open(seedPath, folder / "recover", 0);
+    Require(ReadText(save) == "first", "recover: a blanked snapshot was restored over the older whole one");
+    Require(std::filesystem::exists(slot / "committed.damaged"), "recover: the blanked snapshot was not kept");
+}
+
+void VerifySlotLock(const std::filesystem::path& folder) {
+    const auto file = SlotLock::FileFor(folder, 1);
+    SlotLock first;
+    SlotLock second;
+    Require(first.TryAcquire(file), "lock: a free slot was refused");
+    Require(!second.TryAcquire(file), "lock: a slot was opened twice");
+    Require(second.TryAcquire(SlotLock::FileFor(folder, 2)), "lock: one slot locked another");
+    first.Release();
+    Require(second.TryAcquire(file), "lock: a closed slot stayed locked");
+    Require(first.TryAcquire(SlotLock::FileFor(folder / "missing folder", 0)),
+            "lock: a slot whose lock file cannot exist was refused");
+}
+
+// A multiworld session reopens on the seed's identity: the seed itself is composed again on every connection.
+void VerifyArchipelagoReopen(const std::filesystem::path& folder) {
+    nlohmann::json seed = nlohmann::json::parse(std::ifstream(WriteSlotSeed(folder)));
+    seed["masterSeed"] = 80302;
+    seed["archipelago"] = { { "exportId", "80302-1" }, { "mode", "combo" } };
+    const auto seedPath = folder / "multiworld-seed.json";
+    std::ofstream(seedPath) << seed;
+    ComboSession session;
+    session.Open(seedPath, folder / "multiworld", 0);
+    Require(session.ReportObtained("oot", "Chest"), "multiworld: pickup rejected");
+    session.RequestCommit();
+    session.Close();
+    seed["oot"]["placements"]["Chest"] = "Hookshot (OOT)";
+    seed["composedBy"] = "a later Fleet";
+    std::ofstream(seedPath) << seed;
+    session.Open(seedPath, folder / "multiworld", 0);
+    Require(session.ObtainedChecks().size() == 1, "multiworld: a recomposed seed lost the session");
+    session.Close();
+    seed["archipelago"]["exportId"] = "80302-2";
+    std::ofstream(seedPath) << seed;
+    bool isRejected = false;
+    try {
+        session.Open(seedPath, folder / "multiworld", 0);
+    } catch (const std::invalid_argument&) { isRejected = true; }
+    Require(isRejected, "multiworld: another export reused these saves");
+}
+
 } // namespace
 
 int main() {
@@ -172,6 +364,11 @@ int main() {
         VerifyPortalRoutes();
         VerifyGoalReached(folder);
         VerifyCloseAndReopen(folder);
+        VerifySlotCopy(folder);
+        VerifyOrphanRuns(folder);
+        VerifyCommitRecovery(folder);
+        VerifySlotLock(folder);
+        VerifyArchipelagoReopen(folder);
         nlohmann::json seed = {
             { "fileType", "ComboShipRandomizer" },
             { "startingGame", "MM" },

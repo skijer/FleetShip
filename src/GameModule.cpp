@@ -30,6 +30,16 @@ void* OpenModule(const std::filesystem::path& path) {
 #endif
 }
 
+// Must run right after a failed OpenModule: both loaders keep only the last error.
+std::string DescribeLoadFailure() {
+#ifdef _WIN32
+    return "Windows error " + std::to_string(GetLastError());
+#else
+    const char* reason = dlerror();
+    return reason != nullptr ? reason : "the loader gave no reason";
+#endif
+}
+
 void* FindSymbol(void* handle, const char* name) {
 #ifdef _WIN32
     return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(handle), name));
@@ -77,7 +87,8 @@ std::unique_ptr<GameModule> GameModule::Load(const std::filesystem::path& relati
     const std::filesystem::path path = ModulePath(installDirectory, moduleBaseName);
     void* handle = OpenModule(path);
     if (handle == nullptr) {
-        SPDLOG_ERROR("[Fleet] Could not load {}", path.string());
+        const std::string reason = DescribeLoadFailure();
+        SPDLOG_ERROR("[Fleet] Could not load {}: {}", path.string(), reason);
         return nullptr;
     }
     auto gameFunction = reinterpret_cast<FleetGetFunctionFn>(FindSymbol(handle, FLEET_GET_FUNCTION_SYMBOL));

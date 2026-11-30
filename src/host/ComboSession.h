@@ -49,6 +49,8 @@ class ComboSession {
     bool ReportGoalReached(const std::string& game);
     const std::string& ResumeGame() const;
     void SetActiveGame(const std::string& game);
+    // False for a game the player has not saved in yet: only then may that game start a new save.
+    bool HasCommittedSave(const std::string& game) const;
     void RequestCommit();
     bool IsCommitRequested() const;
     void CommitIfRequested();
@@ -64,12 +66,14 @@ class ComboSession {
     void RebuildDeliveries();
     void Commit() const;
     void RestoreCommitted() const;
+    void RecoverCommitted() const;
     std::filesystem::path CommittedDirectory() const;
     void Persist(const std::set<std::string>& obtained, const nlohmann::json& tiers, const std::string& active,
                  const std::set<std::string>& cleared) const;
 
     nlohmann::json mSeed;
     std::filesystem::path mDirectory;
+    int mSlot = 0;
     std::string mDescription;
     std::map<std::string, std::string> mSaveDirectories;
     std::map<std::string, std::string> mDeliveries;

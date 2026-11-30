@@ -71,6 +71,9 @@ jobs:
         run: >
           python release/assemble_release.py --platform "${{ steps.platform.outputs.name }}"
           --edition "${{ matrix.edition }}" --program program --games games --mods mods --loaders loaders --output dist
+      - name: Check that the games load into the host
+        if: runner.os == 'Linux'
+        run: python release/check_linux_modules.py dist/Fleet-*-linux*/
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ steps.platform.outputs.name }}-${{ matrix.edition }}

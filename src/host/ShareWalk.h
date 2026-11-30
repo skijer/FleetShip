@@ -1,22 +1,29 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <ship/config/ConsoleVariable.h>
 
+#include "InventorySnapshot.h"
 #include "rando/CrossForeign.h"
 #include "rando/SharedItems.h"
 
 // Gives one copy of every shareable item in one game at once (gifts skip the textboxes), then checks in the other
-// game that each shared item arrived and is owned, and that each unshared one stayed home.
+// game that each shared item arrived and is owned, and that each unshared one stayed home. It then travels back and
+// forth with nothing new given: any inventory change on arrival is an item a game switch doubled or lost. The
+// inventory comes from the test mod's snapshot in each game; the source's is taken before the first switch.
 class ShareWalk {
   public:
     struct Host {
@@ -26,6 +33,7 @@ class ShareWalk {
         std::function<void(const std::vector<std::pair<std::string, std::string>>& gifts)> give;
         std::function<nlohmann::json(const std::string& game)> deliveries;
         std::function<std::set<std::string>(const std::string& game)> items;
+        std::function<std::shared_ptr<Ship::ConsoleVariable>(const std::string& game)> settings;
     };
 
     struct Expectation {
@@ -40,7 +48,7 @@ class ShareWalk {
     ShareWalk(std::string source, const nlohmann::json& seed, const nlohmann::json& baseline,
               const std::filesystem::path& logPath, Host host)
         : mSource(std::move(source)), mTarget(mSource == "oot" ? "mm" : "oot"), mLog(logPath),
-          mHost(std::move(host)) {
+          mHost(std::move(host)), mSnapshot(mHost.settings) {
         const std::set<std::string> sourceItems = mHost.items(mSource);
         const std::set<std::string> targetItems = mHost.items(mTarget);
         for (Expectation& expectation : ListExpectations(mSource, seed, baseline)) {
@@ -77,6 +85,9 @@ class ShareWalk {
                 break;
             case Phase::WaitTarget:
                 CheckOnceDelivered(active);
+                break;
+            case Phase::RoundTrip:
+                CompareOnArrival(active);
                 break;
             case Phase::Done:
                 break;
@@ -132,7 +143,7 @@ class ShareWalk {
     }
 
   private:
-    enum class Phase { WaitSource, Settle, WaitTarget, Done };
+    enum class Phase { WaitSource, Settle, WaitTarget, RoundTrip, Done };
 
     struct Outcome {
         bool delivered;
@@ -151,6 +162,8 @@ class ShareWalk {
     static constexpr int kSettleFrames = 120;
     static constexpr int kDeliveryFrames = 300;
     static constexpr int kTimeoutFrames = 3600;
+    static constexpr int kSnapshotFrames = 120;
+    static constexpr int kRoundTripArrivals = 8;
 
     bool IsReady(const std::string& active, const std::string& game) {
         if (active != game) {
@@ -192,6 +205,19 @@ class ShareWalk {
         if (++mFrames < kSettleFrames) {
             return;
         }
+        // Without the test mod no answer comes: the deliveries are still checked and the round trip reports it.
+        const bool isAnswerOverdue = mFrames > kSettleFrames + kSnapshotFrames;
+        if (isAnswerOverdue) {
+            mSnapshot.Clear(mSource);
+        } else {
+            const std::optional<nlohmann::json> snapshot = mSnapshot.Take(mSource);
+            if (!snapshot) {
+                return;
+            }
+            if (InventorySnapshot::IsReadable(*snapshot)) {
+                RememberBaseline(mSource, *snapshot);
+            }
+        }
         mHost.travel(active, mTarget);
         mPhase = Phase::WaitTarget;
         mFrames = 0;
@@ -231,7 +257,76 @@ class ShareWalk {
         for (const Expectation& expectation : mExpectations) {
             Judge(expectation, FindGiftId(sourceGifts, expectation.item), targetDeliveries, received, after);
         }
-        Finish("");
+        mArrival = mTarget;
+        mPhase = Phase::RoundTrip;
+        mFrames = kDeliveryFrames;
+    }
+
+    static void ListChanges(const nlohmann::json& before, const nlohmann::json& after, const std::string& path,
+                            std::vector<std::string>& changes) {
+        if (before.is_object() && after.is_object()) {
+            for (const auto& [key, value] : before.items()) {
+                ListChanges(value, after.contains(key) ? after.at(key) : nlohmann::json(), path + "." + key, changes);
+            }
+            for (const auto& [key, value] : after.items()) {
+                if (!before.contains(key)) {
+                    ListChanges(nlohmann::json(), value, path + "." + key, changes);
+                }
+            }
+            return;
+        }
+        if (before != after) {
+            changes.push_back(path + ": " + before.dump() + " -> " + after.dump());
+        }
+    }
+
+    void RememberBaseline(const std::string& game, const nlohmann::json& snapshot) {
+        mFirstSnapshot[game] = snapshot;
+        const nlohmann::json record = { { "baseline", game }, { "snapshot", snapshot } };
+        mLog << record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << std::endl;
+    }
+
+    void CompareOnArrival(const std::string& active) {
+        if (++mFrames > kTimeoutFrames) {
+            Finish("round trip never settled in " + mArrival + " (is the test mod installed?)");
+            return;
+        }
+        if (active != mArrival) {
+            mHost.travel(active, mArrival);
+            return;
+        }
+        if (mFrames < kDeliveryFrames || !IsReady(active, mArrival)) {
+            return;
+        }
+        const std::optional<nlohmann::json> snapshot = mSnapshot.Take(mArrival);
+        if (!snapshot) {
+            return;
+        }
+        if (!InventorySnapshot::IsReadable(*snapshot)) {
+            Finish("unreadable snapshot from " + mArrival);
+            return;
+        }
+        if (mFirstSnapshot.contains(mArrival)) {
+            ReportRoundTripChanges(*snapshot);
+        } else {
+            RememberBaseline(mArrival, *snapshot);
+        }
+        mArrival = mArrival == mSource ? mTarget : mSource;
+        mFrames = 0;
+        if (++mArrivals >= kRoundTripArrivals) {
+            Finish("");
+        }
+    }
+
+    void ReportRoundTripChanges(const nlohmann::json& snapshot) {
+        std::vector<std::string> changes;
+        ListChanges(mFirstSnapshot.at(mArrival), snapshot, mArrival, changes);
+        const nlohmann::json record = { { "arrival", mArrivals }, { "game", mArrival }, { "changes", changes } };
+        mLog << record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << std::endl;
+        for (const std::string& change : changes) {
+            mFailures++;
+            std::cout << "[fleet] share walk FAIL arrival " << mArrivals << " changed " << change << std::endl;
+        }
     }
 
     std::string FindProblem(const Expectation& expectation, const Outcome& outcome) const {
@@ -321,8 +416,12 @@ class ShareWalk {
     int mSkipped = 0;
     std::ofstream mLog;
     Host mHost;
+    InventorySnapshot mSnapshot;
     Phase mPhase = Phase::WaitSource;
     int mFrames = 0;
     Observed mBefore;
+    nlohmann::json mFirstSnapshot = nlohmann::json::object();
+    std::string mArrival;
+    int mArrivals = 0;
     int mFailures = 0;
 };

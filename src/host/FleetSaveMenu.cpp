@@ -1,4 +1,6 @@
 #include "FleetSaveMenu.h"
+#include "SlotFiles.h"
+#include "SlotLock.h"
 #include "../archipelago/ApPaths.h"
 #include "gui/ComboWidgetStyle.h"
 #include "rando/SharedItems.h"
@@ -891,6 +893,7 @@ FleetSaveMenu::FleetSaveMenu(std::filesystem::path directory, std::string oot, s
     std::copy(seed.begin(), seed.end(), mSeed.begin());
     std::filesystem::create_directories(mRoot);
     LoadSlots();
+    PruneOrphanRuns();
     LoadFleetStarting();
     LoadShareChoices();
     LoadLogicChoices();
@@ -931,15 +934,36 @@ void FleetSaveMenu::LoadSlots() {
     if (!std::filesystem::exists(file)) {
         return;
     }
-    mSlots = nlohmann::json::parse(std::ifstream(file));
-    if (!mSlots.is_object()) {
-        throw std::runtime_error("Could not read the save list. Your files have been preserved.");
-    }
-    for (const auto& [slot, entry] : mSlots.items()) {
-        if ((slot != "0" && slot != "1" && slot != "2") || !entry.at("seed").is_string() ||
-            !entry.at("session").is_string()) {
-            throw std::runtime_error("The save list contains an invalid entry. Your files have been preserved.");
+    mSlots = SlotFiles::RelocateSlots(mRoot, SlotFiles::ReadSlots(file));
+}
+
+// Another Fleet window may have changed the list since it was read: its slots are kept, only this change is added.
+void FleetSaveMenu::ChangeSlots(const std::function<void(nlohmann::json&)>& change) {
+    const auto file = mRoot / "slots.json";
+    auto slots = mSlots;
+    try {
+        if (std::filesystem::exists(file)) {
+            slots = SlotFiles::RelocateSlots(mRoot, SlotFiles::ReadSlots(file));
         }
+    } catch (const std::exception& error) {
+        std::cerr << "[fleet] save list unreadable, rewriting it from memory: " << error.what() << std::endl;
+    }
+    change(slots);
+    Write(file, slots);
+    mSlots = std::move(slots);
+}
+
+// An erased slot or an abandoned generation leaves its run behind, each a full seed and save set.
+// A day's age spares a generation another Fleet window is running, and leaves an erased slot recoverable.
+void FleetSaveMenu::PruneOrphanRuns() const {
+    if (!std::filesystem::exists(mRoot / "slots.json")) {
+        return;
+    }
+    const auto cutoff = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+    for (const std::filesystem::path& run : SlotFiles::FindOrphanRuns(mRoot, mSlots, cutoff)) {
+        std::error_code ignored;
+        std::filesystem::remove_all(run, ignored);
+        std::cout << "[fleet] removed the unused run " << run.filename().string() << std::endl;
     }
 }
 
@@ -1072,10 +1096,16 @@ bool FleetSaveMenu::Manage(const std::string& operation, int from, int to) {
         return true;
     }
     if (operation == "erase") {
-        auto slots = mSlots;
-        slots.erase(std::to_string(from));
-        Write(mRoot / "slots.json", slots);
-        mSlots = std::move(slots);
+        const auto erasedRun =
+            std::filesystem::path(mSlots.at(std::to_string(from)).at("seed").get<std::string>()).parent_path();
+        SlotLock otherWindow;
+        if (!otherWindow.TryAcquire(SlotLock::FileFor(erasedRun / "session", from))) {
+            throw std::runtime_error("This file is open in another Fleet window.");
+        }
+        ChangeSlots([from](nlohmann::json& slots) { slots.erase(std::to_string(from)); });
+        if (SlotFiles::IsRunOf(mRoot, erasedRun) && SlotFiles::Exists(erasedRun)) {
+            SlotFiles::MarkRunErased(erasedRun);
+        }
         return true;
     }
     if (operation != "copy" || to < 0 || to > 2 || to == from || mSlots.contains(std::to_string(to))) {
@@ -1083,33 +1113,22 @@ bool FleetSaveMenu::Manage(const std::string& operation, int from, int to) {
     }
     const auto source = mSlots.at(std::to_string(from));
     const auto nonce = std::chrono::system_clock::now().time_since_epoch().count();
-    const auto run = mRoot / ("slot" + std::to_string(to)) / std::to_string(nonce);
+    const auto run = mRoot / SlotFiles::SlotFolder(to) / std::to_string(nonce);
     const auto session = run / "session";
     const auto sourceSession = std::filesystem::path(source.at("session").get<std::string>());
     std::filesystem::create_directories(session);
     std::filesystem::copy_file(source.at("seed").get<std::string>(), run / "seed.json");
     std::filesystem::copy_file(sourceSession / "seed.json", session / "seed.json");
-    const auto targetSlot = session / ("slot" + std::to_string(to));
-    std::filesystem::copy(sourceSession / ("slot" + std::to_string(from)), targetSlot,
-                          std::filesystem::copy_options::recursive);
-    for (const char* game : { "oot", "mm" }) {
-        const auto folder = targetSlot / game / (std::string(game) == "oot" ? "Save" : "saves");
-        for (bool backup : { false, true }) {
-            const std::string suffix =
-                (backup ? "backup" : "") + std::string(std::string(game) == "oot" ? ".sav" : ".json");
-            const auto oldFile = folder / ("file" + std::to_string(from + 1) + suffix);
-            const auto newFile = folder / ("file" + std::to_string(to + 1) + suffix);
-            if (std::filesystem::exists(oldFile)) {
-                std::filesystem::rename(oldFile, newFile);
-            }
+    SlotFiles::CopySlot(sourceSession / SlotFiles::SlotFolder(from), session / SlotFiles::SlotFolder(to), from, to);
+    const nlohmann::json copied = { { "seed", (run / "seed.json").string() },
+                                    { "session", session.string() },
+                                    { "number", source.value("number", "") } };
+    ChangeSlots([to, &copied](nlohmann::json& slots) {
+        if (slots.contains(std::to_string(to))) {
+            throw std::invalid_argument("The copy destination must be an empty slot.");
         }
-    }
-    auto slots = mSlots;
-    slots[std::to_string(to)] = { { "seed", (run / "seed.json").string() },
-                                  { "session", session.string() },
-                                  { "number", source.value("number", "") } };
-    Write(mRoot / "slots.json", slots);
-    mSlots = std::move(slots);
+        slots[std::to_string(to)] = copied;
+    });
     return true;
 }
 
@@ -1337,8 +1356,9 @@ void FleetSaveMenu::DrawSeedChoice(const ImVec4& theme) {
     }
     ComboRando::ComboMenu_PopButton();
     ImGui::EndDisabled();
-    ImGui::TextDisabled(choosingFile ? ("File " + std::to_string(mSlot + 1)).c_str()
-                                     : "Available on the file-select screen. Choose an empty file, then Randomizer.");
+    ImGui::TextDisabled("%s", choosingFile
+                                  ? ("File " + std::to_string(mSlot + 1)).c_str()
+                                  : "Available on the file-select screen. Choose an empty file, then Randomizer.");
     ImGui::TextDisabled("Seeds live in %s. Drop a Fleet seed (.json) on the window to add it.",
                         SeedFolder().string().c_str());
     if (generating) {
@@ -1907,10 +1927,10 @@ std::optional<FleetSaveMenu::Ready> FleetSaveMenu::Generated(int slot) const {
 
 void FleetSaveMenu::Complete() {
     if (mReady->fresh) {
-        mSlots[std::to_string(mReady->slot)] = { { "seed", mReady->seed.string() },
-                                                 { "session", mReady->session.string() },
-                                                 { "number", std::string(mSeed.data()) } };
-        Write(mRoot / "slots.json", mSlots);
+        const nlohmann::json created = { { "seed", mReady->seed.string() },
+                                         { "session", mReady->session.string() },
+                                         { "number", std::string(mSeed.data()) } };
+        ChangeSlots([this, &created](nlohmann::json& slots) { slots[std::to_string(mReady->slot)] = created; });
     }
     mReady.reset();
     mEnabled = mActive = false;

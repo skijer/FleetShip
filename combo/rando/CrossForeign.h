@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <filesystem>
 #include <fstream>
@@ -290,6 +293,16 @@ struct CwSharedPair {
     std::string key;
 };
 
+// The bags a seed leaves unshuffled ride with its pairs: both are read from the same dumps.
+struct CwSharedPairs : std::vector<CwSharedPair> {
+    using std::vector<CwSharedPair>::vector;
+    CwSharedPairs() = default;
+    CwSharedPairs(std::vector<CwSharedPair> pairs) : std::vector<CwSharedPair>(std::move(pairs)) {
+    }
+
+    std::set<std::string> unshuffledBags;
+};
+
 struct NativePairKey {
     GameId game;
     const char* name;
@@ -552,6 +565,87 @@ inline nlohmann::json BuildForeignArray(const nlohmann::json& foreignArray, uint
     return out;
 }
 
+struct CwLadderStep {
+    const char* name;
+    size_t slots;
+};
+
+struct TierLadder {
+    int family;
+    std::vector<CwLadderStep> oot;
+    std::vector<CwLadderStep> mm;
+    // MM's first step is a bag that a shuffle option adds: without it both games hold that level from the start.
+    bool hasOptionalBag = false;
+};
+
+inline const std::vector<TierLadder>& TierLadders() {
+    static const std::vector<TierLadder> ladders = {
+        { SF_WALLET,
+          { { "Progressive Wallet", 5 } },
+          { { "nei.bag.child_wallet", 1 }, { "Progressive Wallet", 3 }, { "nei.infinite.wallet", 1 } },
+          true },
+        { SF_BOW, { { "Progressive Bow", 4 } }, { { "Progressive Bow", 3 }, { "nei.infinite.quiver", 1 } } },
+        { SF_BOMB_BAG,
+          { { "Progressive Bomb Bag", 4 } },
+          { { "Progressive Bomb Bag", 3 }, { "nei.infinite.bomb_bag", 1 } } },
+        { SF_MAGIC, { { "Progressive Magic Meter", 3 } }, { { "Progressive Magic", 2 }, { "nei.infinite.magic", 1 } } },
+        { SF_BOMBCHU_BAG,
+          { { "Bombchu Bag", 4 } },
+          { { "nei.bag.bombchus", 1 }, { "", 2 }, { "nei.infinite.bombchus", 1 } } },
+        { SF_DEKU_STICK_BAG,
+          { { "Progressive Stick Capacity", 4 } },
+          { { "nei.bag.deku_sticks", 1 }, { "", 2 }, { "nei.infinite.deku_sticks", 1 } },
+          true },
+        { SF_DEKU_NUT_BAG,
+          { { "Progressive Nut Capacity", 4 } },
+          { { "nei.bag.deku_nuts", 1 }, { "", 2 }, { "nei.infinite.deku_nuts", 1 } },
+          true },
+    };
+    return ladders;
+}
+
+inline const TierLadder* FindTierLadder(int family) {
+    const auto& ladders = TierLadders();
+    const auto found =
+        std::find_if(ladders.begin(), ladders.end(), [&](const TierLadder& ladder) { return ladder.family == family; });
+    return found == ladders.end() ? nullptr : &*found;
+}
+
+inline bool IsNamedInList(const nlohmann::json& dump, const char* list, const char* field, const std::string& name) {
+    const nlohmann::json entries = dump.value(list, nlohmann::json::array());
+    return std::any_of(entries.begin(), entries.end(), [&](const nlohmann::json& entry) {
+        return entry.is_object() && entry.value(field, std::string{}) == name;
+    });
+}
+
+// A bag MM's mod registers but the pool leaves out is not shuffled; settings sync gives OoT the same option.
+inline std::set<std::string> FindUnshuffledBags(const std::string& mmDumpJson) {
+    std::set<std::string> bags;
+    const auto dump = nlohmann::json::parse(mmDumpJson, nullptr, false);
+    if (!dump.is_object()) {
+        return bags;
+    }
+    for (const TierLadder& ladder : TierLadders()) {
+        if (!ladder.hasOptionalBag) {
+            continue;
+        }
+        const std::string bag = ladder.mm.front().name;
+        const bool isSupplied = IsNamedInList(dump, "pool", "name", bag) || IsNamedInList(dump, "fixed", "item", bag);
+        if (IsNamedInList(dump, "items", "name", bag) && !isSupplied) {
+            bags.insert(bag);
+        }
+    }
+    return bags;
+}
+
+// The copies left in the pool start one level up, so OoT's first one is MM's first step past the bag.
+inline std::array<std::vector<CwLadderStep>, 2> LaddersPastBag(const TierLadder& ladder) {
+    assert(ladder.hasOptionalBag && ladder.mm.size() > 1 && ladder.oot.front().slots > ladder.mm.front().slots);
+    std::vector<CwLadderStep> oot = ladder.oot;
+    oot.front().slots -= ladder.mm.front().slots;
+    return { oot, std::vector<CwLadderStep>(ladder.mm.begin() + 1, ladder.mm.end()) };
+}
+
 inline std::string EncodeUnsharedSpec(const std::vector<std::string>& unsharedKeys) {
     if (unsharedKeys.empty()) {
         return "";
@@ -618,9 +712,10 @@ inline void AppendTokenPairs(std::vector<CwSharedPair>& pairs, const nlohmann::j
     }
 }
 
-inline std::vector<CwSharedPair> ResolveSharedPairs(const std::string& sharedPairsJson, const std::string& mmDumpJson,
-                                                    const std::string& ootDumpJson = "") {
-    std::vector<CwSharedPair> pairs = ResolveModPairs(ootDumpJson, mmDumpJson);
+inline CwSharedPairs ResolveSharedPairs(const std::string& sharedPairsJson, const std::string& mmDumpJson,
+                                        const std::string& ootDumpJson = "") {
+    CwSharedPairs pairs = ResolveModPairs(ootDumpJson, mmDumpJson);
+    pairs.unshuffledBags = FindUnshuffledBags(mmDumpJson);
     if (sharedPairsJson.empty()) {
         return pairs;
     }
@@ -698,11 +793,6 @@ struct CwSharedName {
     std::string name;
 };
 
-struct CwLadderStep {
-    const char* name;
-    size_t slots;
-};
-
 struct CwSharedGroup {
     std::vector<CwSharedName> names;
     bool nei = false;
@@ -712,44 +802,8 @@ struct CwSharedGroup {
     std::array<std::vector<CwLadderStep>, 2> ladders;
 };
 
-struct TierLadder {
-    int family;
-    std::vector<CwLadderStep> oot;
-    std::vector<CwLadderStep> mm;
-};
-
-inline const std::vector<TierLadder>& TierLadders() {
-    static const std::vector<TierLadder> ladders = {
-        { SF_WALLET,
-          { { "Progressive Wallet", 5 } },
-          { { "nei.bag.child_wallet", 1 }, { "Progressive Wallet", 3 }, { "nei.infinite.wallet", 1 } } },
-        { SF_BOW, { { "Progressive Bow", 4 } }, { { "Progressive Bow", 3 }, { "nei.infinite.quiver", 1 } } },
-        { SF_BOMB_BAG,
-          { { "Progressive Bomb Bag", 4 } },
-          { { "Progressive Bomb Bag", 3 }, { "nei.infinite.bomb_bag", 1 } } },
-        { SF_MAGIC, { { "Progressive Magic Meter", 3 } }, { { "Progressive Magic", 2 }, { "nei.infinite.magic", 1 } } },
-        { SF_BOMBCHU_BAG,
-          { { "Bombchu Bag", 4 } },
-          { { "nei.bag.bombchus", 1 }, { "", 2 }, { "nei.infinite.bombchus", 1 } } },
-        { SF_DEKU_STICK_BAG,
-          { { "Progressive Stick Capacity", 4 } },
-          { { "nei.bag.deku_sticks", 1 }, { "", 2 }, { "nei.infinite.deku_sticks", 1 } } },
-        { SF_DEKU_NUT_BAG,
-          { { "Progressive Nut Capacity", 4 } },
-          { { "nei.bag.deku_nuts", 1 }, { "", 2 }, { "nei.infinite.deku_nuts", 1 } } },
-    };
-    return ladders;
-}
-
-inline const TierLadder* FindTierLadder(int family) {
-    const auto& ladders = TierLadders();
-    const auto found =
-        std::find_if(ladders.begin(), ladders.end(), [&](const TierLadder& ladder) { return ladder.family == family; });
-    return found == ladders.end() ? nullptr : &*found;
-}
-
 // Edges meeting at the same MM item must be joined first, or that pickup is counted twice.
-inline std::vector<CwSharedGroup> BuildSharedItemGroups(const std::vector<CwSharedPair>& pairs, uint64_t mask) {
+inline std::vector<CwSharedGroup> BuildSharedItemGroups(const CwSharedPairs& pairs, uint64_t mask) {
     std::vector<CwSharedGroup> groups;
     auto connect = [&](const std::string& oot, const std::string& mm, bool nei, size_t cap) {
         size_t oi = groups.size(), mi = groups.size();
@@ -836,7 +890,10 @@ inline std::vector<CwSharedGroup> BuildSharedItemGroups(const std::vector<CwShar
                 return n.game == GAME_OOT && n.name == ootName;
             });
             if (holdsChain) {
-                group.ladders = { ladder.oot, ladder.mm };
+                const bool isBagUnshuffled =
+                    ladder.hasOptionalBag && pairs.unshuffledBags.contains(ladder.mm.front().name);
+                group.ladders = isBagUnshuffled ? LaddersPastBag(ladder)
+                                                : std::array<std::vector<CwLadderStep>, 2>{ ladder.oot, ladder.mm };
             }
         }
     }

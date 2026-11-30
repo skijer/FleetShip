@@ -9,6 +9,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -180,21 +181,24 @@ struct JointReachResult {
     ReachSet oot, mm;
 };
 
+using PlaythroughSearch = CrossDungeon::JointSearch<OracleFns, decltype(&QueryReachable)>;
+
 class JointReachMemo {
   public:
-    JointReachMemo(const OracleFns& oot, const OracleFns& mm, bool mmInitiallyOpen,
-                   std::vector<std::string> mmEntryItems)
-        : oot(oot), mm(mm), mmInitiallyOpen(mmInitiallyOpen), mmEntryItems(std::move(mmEntryItems)) {
+    JointReachMemo(bool mmInitiallyOpen, std::vector<std::string> mmEntryItems)
+        : mmInitiallyOpen(mmInitiallyOpen), mmEntryItems(std::move(mmEntryItems)) {
     }
 
-    JointReachResult Query(const std::vector<std::string>& ootOwned, const std::vector<std::string>& mmOwned) {
+    // Assumes search last advanced with owned sets contained in these: a memo hit leaves it behind, which stays exact.
+    JointReachResult Query(const std::vector<std::string>& ootOwned, const std::vector<std::string>& mmOwned,
+                           PlaythroughSearch& search) {
         auto key = CanonicalJointOwnedKey(ootOwned, mmOwned);
         const auto found = memo.find(key);
         if (found != memo.end()) {
             return found->second;
         }
         const MmOverworld mmOverworld = ResolveMmOverworld(mmInitiallyOpen, mmEntryItems, mmOwned);
-        auto reach = CrossDungeon::QueryJoint(oot, mm, ootOwned, mmOwned, mmOverworld, QueryReachable);
+        auto reach = search.Advance(ootOwned, mmOwned, mmOverworld);
         JointReachResult result{ std::make_shared<const std::unordered_set<std::string>>(std::move(reach.oot)),
                                  std::make_shared<const std::unordered_set<std::string>>(std::move(reach.mm)) };
         memo.emplace(std::move(key), result);
@@ -202,7 +206,6 @@ class JointReachMemo {
     }
 
   private:
-    const OracleFns oot, mm;
     const bool mmInitiallyOpen;
     const std::vector<std::string> mmEntryItems;
     std::unordered_map<std::string, JointReachResult> memo;
@@ -279,26 +282,33 @@ inline RequirednessResult PareDownPlaythrough(const std::string& spoilerJson, co
 
     std::unordered_map<std::string, ReachResult> ootMemo, mmMemo;
     const std::vector<std::string> mmEntryItems = MmEntryItems(mmDumpJson);
-    JointReachMemo jointMemo(ootOracle, mmOracle, !portalGated || mmStart, mmEntryItems);
+    const bool isCrossDungeon = ootOracle.SetDungeonAccess && mmOracle.SetDungeonAccess;
+    JointReachMemo jointMemo(!portalGated || mmStart, mmEntryItems);
     static const auto kEmptyReach = std::make_shared<const std::unordered_set<std::string>>();
 
     struct ReplayState {
         std::vector<std::string> ootOwned, mmOwned;
         std::vector<char> credited;
         bool portalOpen = false;
+        PlaythroughSearch search;
+    };
+    struct ReplayOutcome {
+        bool isBeatable = false;
+        std::vector<char> credited;
     };
     constexpr size_t kExcludeNone = SIZE_MAX;
 
     auto replay = [&](ReplayState state, size_t excluded, std::vector<ReplayState>* spheres,
-                      std::vector<int>* sphereOf) {
+                      std::vector<int>* sphereOf) -> ReplayOutcome {
         std::vector<std::string> ootSeen, mmSeen;
         for (int sphere = 0;; ++sphere) {
-            if (spheres)
+            if (spheres) {
                 spheres->push_back(state);
+            }
             SharedOwnedViews(sharedGroups, state.ootOwned, state.mmOwned, ootSeen, mmSeen);
             ReachSet ootReach, mmReach;
-            if (ootOracle.SetDungeonAccess && mmOracle.SetDungeonAccess) {
-                const auto joint = jointMemo.Query(ootSeen, mmSeen);
+            if (isCrossDungeon) {
+                const auto joint = jointMemo.Query(ootSeen, mmSeen, state.search);
                 ootReach = joint.oot;
                 mmReach = joint.mm;
             } else {
@@ -314,54 +324,57 @@ inline RequirednessResult PareDownPlaythrough(const std::string& spoilerJson, co
                 mmReach = forestReach;
             }
             if (goalReached(*ootReach, *mmReach, state.ootOwned, state.mmOwned)) {
-                return true;
+                return { true, std::move(state.credited) };
             }
             bool changed = false;
             for (size_t i = 0; i < placements.size(); ++i) {
-                if (state.credited[i] || i == excluded)
+                if (state.credited[i] || i == excluded) {
                     continue;
+                }
                 const auto& p = placements[i];
                 const auto& reach = (p.checkGame == GAME_OOT) ? *ootReach : *mmReach;
                 if (reach.count(p.check)) {
                     (p.itemGame == GAME_OOT ? state.ootOwned : state.mmOwned).push_back(p.item);
                     state.credited[i] = true;
                     changed = true;
-                    if (sphereOf)
+                    if (sphereOf) {
                         (*sphereOf)[i] = sphere;
+                    }
                 }
             }
-            if (!changed)
-                return false;
+            if (!changed) {
+                return { false, std::move(state.credited) };
+            }
         }
     };
 
     auto t0 = std::chrono::steady_clock::now();
 
     std::vector<size_t> candAll;
-    for (size_t i = 0; i < placements.size(); ++i)
-        if (placements[i].advancement)
+    for (size_t i = 0; i < placements.size(); ++i) {
+        if (placements[i].advancement) {
             candAll.push_back(i);
+        }
+    }
 
     std::vector<signed char> classified(placements.size(), -1);
 
-    ReplayState empty;
-    empty.credited.assign(placements.size(), 0);
-    empty.portalOpen = !portalGated || mmStart;
+    ReplayState empty{ {}, {}, std::vector<char>(placements.size(), 0), !portalGated || mmStart,
+                       PlaythroughSearch(ootOracle, mmOracle, &QueryReachable) };
     std::vector<ReplayState> baseSpheres;
     std::vector<int> baseSphereOf(placements.size(), -1);
     ++result.replayedCount;
-    bool baseWon = replay(empty, kExcludeNone, &baseSpheres, &baseSphereOf);
+    const bool baseWon = replay(empty, kExcludeNone, &baseSpheres, &baseSphereOf).isBeatable;
 
     std::vector<size_t> cand;
-    if (baseWon) {
-        for (size_t i : candAll)
-            if (baseSphereOf[i] >= 0)
-                cand.push_back(i);
-            else
-                classified[i] = 0;
-    } else {
-        for (size_t i : candAll)
+    for (size_t i : candAll) {
+        if (!baseWon) {
             classified[i] = 1;
+        } else if (baseSphereOf[i] >= 0) {
+            cand.push_back(i);
+        } else {
+            classified[i] = 0;
+        }
     }
     result.candidateCount = static_cast<int>(cand.size());
     if (progress) {
@@ -369,22 +382,73 @@ inline RequirednessResult PareDownPlaythrough(const std::string& spoilerJson, co
         progress->placed.store(0);
     }
 
-    std::map<std::tuple<int, int, std::string>, signed char> sameSphereCopies;
-    for (size_t i : cand) {
-        if (GenCancelled(progress))
-            break;
+    // Copies of one item found in one sphere leave the same owned multiset behind, so they share a verdict.
+    std::map<std::tuple<int, int, std::string>, size_t> representativeOf;
+    std::vector<int> copyCount(placements.size(), 0);
+    std::map<std::pair<int, std::string>, std::vector<size_t>> copiesByItem;
+    auto representative = [&](size_t i) {
         const auto& p = placements[i];
-        const auto copy = std::make_tuple(baseSphereOf[i], static_cast<int>(p.itemGame), p.item);
-        const auto known = sameSphereCopies.find(copy);
-        if (known != sameSphereCopies.end()) {
-            classified[i] = known->second;
-        } else {
-            ++result.replayedCount;
-            classified[i] = replay(baseSpheres[baseSphereOf[i]], i, nullptr, nullptr) ? 0 : 1;
-            sameSphereCopies.emplace(copy, classified[i]);
+        return representativeOf.try_emplace({ baseSphereOf[i], static_cast<int>(p.itemGame), p.item }, i)
+            .first->second;
+    };
+    for (size_t i : cand) {
+        const size_t first = representative(i);
+        if (first == i) {
+            copiesByItem[{ static_cast<int>(placements[i].itemGame), placements[i].item }].push_back(i);
         }
-        if (progress)
-            progress->placed.fetch_add(1);
+        ++copyCount[first];
+    }
+    std::vector<char> isKnownSpare(placements.size(), 0);
+    // A win without i never credited what it left uncredited, so removing those as well wins the same way.
+    auto isBeatableWithout = [&](size_t i) {
+        if (isKnownSpare[i]) {
+            return true;
+        }
+        ++result.replayedCount;
+        const ReplayOutcome outcome = replay(baseSpheres[baseSphereOf[i]], i, nullptr, nullptr);
+        if (outcome.isBeatable) {
+            for (size_t j : cand) {
+                isKnownSpare[j] = isKnownSpare[j] || !outcome.credited[j];
+            }
+        }
+        return outcome.isBeatable;
+    };
+    std::vector<std::vector<size_t>*> itemsBySphere;
+    for (auto& [item, copies] : copiesByItem) {
+        std::stable_sort(copies.begin(), copies.end(),
+                         [&](size_t a, size_t b) { return baseSphereOf[a] < baseSphereOf[b]; });
+        itemsBySphere.push_back(&copies);
+    }
+    // Early items go first: what a spare early item unlocks is then settled without a replay of its own.
+    std::stable_sort(itemsBySphere.begin(), itemsBySphere.end(), [&](const auto* a, const auto* b) {
+        return baseSphereOf[a->front()] < baseSphereOf[b->front()];
+    });
+    // Beatability is monotone in the items owned, and losing a later copy of an item keeps at least what
+    // losing an earlier one does: the required copies are the earliest ones, found by binary search.
+    for (const std::vector<size_t>* copiesOfItem : itemsBySphere) {
+        if (GenCancelled(progress)) {
+            break;
+        }
+        const std::vector<size_t>& copies = *copiesOfItem;
+        size_t firstSpare = 0;
+        size_t end = copies.size();
+        while (firstSpare < end) {
+            const size_t middle = firstSpare + (end - firstSpare) / 2;
+            if (isBeatableWithout(copies[middle])) {
+                end = middle;
+            } else {
+                firstSpare = middle + 1;
+            }
+        }
+        for (size_t k = 0; k < copies.size(); ++k) {
+            classified[copies[k]] = k < firstSpare ? 1 : 0;
+            if (progress) {
+                progress->placed.fetch_add(copyCount[copies[k]]);
+            }
+        }
+    }
+    for (size_t i : cand) {
+        classified[i] = classified[representative(i)];
     }
 
     for (size_t pi : candAll) {
@@ -458,20 +522,33 @@ inline PlaythroughResult RunPlaythrough(const std::string& spoilerJson, const Or
     const bool isMmOpenFromStart = !portalGated || mmStart;
     bool portalOpen = isMmOpenFromStart;
     const std::vector<std::string> mmEntryItems = MmEntryItems(mmDumpJson);
+    const bool isCrossDungeon = ootOracle.SetDungeonAccess && mmOracle.SetDungeonAccess;
+    PlaythroughSearch search(ootOracle, mmOracle, queryReachable);
     std::vector<std::string> ootSeen, mmSeen;
+    std::optional<std::vector<std::string>> ootQueried, mmQueried;
+    std::unordered_set<std::string> ootNative, mmNative;
+    bool isOotPortalOpen = false;
     for (int sphere = 0; sphere < kMaxSpheres; ++sphere) {
         SharedOwnedViews(sharedGroups, ownedOot, ownedMm, ootSeen, mmSeen);
         std::unordered_set<std::string> ootReach, mmReach;
-        if (ootOracle.SetDungeonAccess && mmOracle.SetDungeonAccess) {
+        if (isCrossDungeon) {
             const MmOverworld mmOverworld = ResolveMmOverworld(isMmOpenFromStart, mmEntryItems, mmSeen);
-            auto joint = CrossDungeon::QueryJoint(ootOracle, mmOracle, ootSeen, mmSeen, mmOverworld, queryReachable);
+            auto joint = search.Advance(ootSeen, mmSeen, mmOverworld);
             ootReach = std::move(joint.oot);
             mmReach = std::move(joint.mm);
         } else {
-            ootReach = queryReachable(ootOracle, ootSeen);
-            const bool canEnterMm = OraclePortalOpen(ootOracle) && OwnsMmEntryItems(mmEntryItems, mmSeen);
-            portalOpen = portalOpen || canEnterMm;
-            mmReach = portalOpen ? queryReachable(mmOracle, mmSeen) : std::unordered_set<std::string>{};
+            if (ootQueried != ootSeen) {
+                ootNative = queryReachable(ootOracle, ootSeen);
+                isOotPortalOpen = OraclePortalOpen(ootOracle);
+                ootQueried = ootSeen;
+            }
+            ootReach = ootNative;
+            portalOpen = portalOpen || (isOotPortalOpen && OwnsMmEntryItems(mmEntryItems, mmSeen));
+            if (portalOpen && mmQueried != mmSeen) {
+                mmNative = queryReachable(mmOracle, mmSeen);
+                mmQueried = mmSeen;
+            }
+            mmReach = portalOpen ? mmNative : std::unordered_set<std::string>{};
         }
         MagicMirrorShuffle::AddOotRoute(ootReach, mmReach);
         bool canGanon = ootReach.count(kOotGanon) > 0;
@@ -533,9 +610,9 @@ inline PlaythroughResult RunPlaythrough(const std::string& spoilerJson, const Or
         (p.itemGame == GAME_OOT ? allOot : allMm).push_back(p.item);
     SharedOwnedViews(sharedGroups, allOot, allMm, ootSeen, mmSeen);
     std::unordered_set<std::string> everReachOot, everReachMm;
-    if (ootOracle.SetDungeonAccess && mmOracle.SetDungeonAccess) {
+    if (isCrossDungeon) {
         const MmOverworld mmOverworld = ResolveMmOverworld(isMmOpenFromStart, mmEntryItems, mmSeen);
-        auto joint = CrossDungeon::QueryJoint(ootOracle, mmOracle, ootSeen, mmSeen, mmOverworld, queryReachable);
+        auto joint = search.Advance(ootSeen, mmSeen, mmOverworld);
         everReachOot = std::move(joint.oot);
         everReachMm = std::move(joint.mm);
     } else {

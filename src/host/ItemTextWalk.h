@@ -94,6 +94,9 @@ class ItemTextWalk {
     static constexpr int kStallFrames = 20000;
     // Photographed this many presented frames after the tester reports the box printed, so the frame shows it whole.
     static constexpr int kCaptureDelayFrames = 20;
+    // The window can stop redrawing for a while; animated scenery proves a frame is new once the grab keeps changing.
+    static constexpr int kFreshFrames = 4;
+    static constexpr int kFreshTimeoutFrames = 1200;
 
     std::string ReadString(const char* name) const {
         return mHost.settings->GetString((std::string(kTesterSettings) + "." + name).c_str(), "");
@@ -151,12 +154,15 @@ class ItemTextWalk {
         const std::string state = mHost.settings->GetString(kState, "");
         const bool isBoxShown = state == "box" && mHost.settings->GetInteger(kRelease, 0) == 0;
         if (!isBoxShown) {
-            mShownFrames = 0;
+            RestartFreshness();
         }
         if (isBoxShown && ++mShownFrames > kCaptureDelayFrames) {
+            if (!IsFrameFresh() && mShownFrames < kFreshTimeoutFrames) {
+                return;
+            }
             CaptureBox();
             mHost.settings->SetInteger(kRelease, 1);
-            mShownFrames = 0;
+            RestartFreshness();
             mWaitedFrames = 0;
         } else if (state == "done") {
             Finish();
@@ -165,6 +171,21 @@ class ItemTextWalk {
         } else if (mWaitedFrames > kStallFrames) {
             Fail("the sweep stalled with state '" + state + "'");
         }
+    }
+
+    void RestartFreshness() {
+        mShownFrames = 0;
+        mFreshFrames = 0;
+        mFrame.reset();
+    }
+
+    bool IsFrameFresh() {
+        std::optional<FrameCapture::Frame> frame = mHost.grab();
+        if (frame && mFrame && frame->rgb != mFrame->rgb) {
+            ++mFreshFrames;
+        }
+        mFrame = std::move(frame);
+        return mFreshFrames >= kFreshFrames;
     }
 
     std::string NameImage(const Box& box) const {
@@ -182,11 +203,11 @@ class ItemTextWalk {
     void CaptureBox() {
         Box box = { ReadString("Key"),  ReadString("Kind"),   ReadString("Category"),   ReadString("Summary"),
                     ReadInteger("Box"), ReadInteger("Boxes"), ReadInteger("Issue") != 0 };
-        const std::optional<FrameCapture::Frame> frame = mHost.grab();
-        if (frame && WriteBitmap(mFolder / "boxes" / NameImage(box), *frame)) {
+        const bool isFresh = mFreshFrames >= kFreshFrames;
+        if (isFresh && mFrame && WriteBitmap(mFolder / "boxes" / NameImage(box), *mFrame)) {
             box.image = "boxes/" + NameImage(box);
         }
-        if (box.isIssue && box.box == 0) {
+        if ((box.isIssue && box.box == 0) || box.image.empty()) {
             ++mFailures;
         }
         mLog << nlohmann::json{ { "key", box.key },         { "kind", box.kind },  { "category", box.category },
@@ -330,5 +351,7 @@ class ItemTextWalk {
     Step mStep = Step::Start;
     int mWaitedFrames = 0;
     int mShownFrames = 0;
+    int mFreshFrames = 0;
+    std::optional<FrameCapture::Frame> mFrame;
     int mFailures = 0;
 };

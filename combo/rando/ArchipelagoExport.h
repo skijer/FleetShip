@@ -979,6 +979,24 @@ inline std::vector<ItemKey> PromoteLogicFiller(const ExportInput& input, const s
     return needed;
 }
 
+inline std::string DescribeUnmetGoal(const ExportInput& input, const Reacher& reacher, const Reach& everything) {
+    if (!input.goalItem.empty()) {
+        return QualifiedName(input.goalItemGame, input.goalItem) + " unobtainable";
+    }
+    if (input.goal.hunt) {
+        return "fewer than " + std::to_string(input.goal.required) + " Triforce pieces obtainable";
+    }
+    const auto describeBoss = [&](GameId game, const char* boss, const char* check) {
+        return std::string(boss) + (reacher.Has(everything, game, check) ? " reachable" : " unreachable");
+    };
+    const std::string ganon = describeBoss(GAME_OOT, "Ganon", kGanonCheck);
+    const std::string majora = describeBoss(GAME_MM, "Majora", kMajoraCheck);
+    if (input.mode == "combo") {
+        return ganon + ", " + majora;
+    }
+    return input.mode == "mm" ? majora : ganon;
+}
+
 inline ExportResult BuildExport(const ExportInput& input) {
     ExportResult result;
     const nlohmann::json fill = nlohmann::json::parse(input.fillSpoiler, nullptr, false);
@@ -1018,11 +1036,8 @@ inline ExportResult BuildExport(const ExportInput& input) {
         });
         if (unreachable == shuffled.end()) {
             if (!everything.isGoalMet) {
-                const bool isGanonReachable = reacher.Has(everything, GAME_OOT, kGanonCheck);
-                const bool isMajoraReachable = reacher.Has(everything, GAME_MM, kMajoraCheck);
-                result.error = std::string("the seed's goal cannot be reached with every item (Ganon ") +
-                               (isGanonReachable ? "reachable" : "unreachable") + ", Majora " +
-                               (isMajoraReachable ? "reachable" : "unreachable") + ")";
+                result.error = "the seed's goal cannot be reached with every item (" +
+                               DescribeUnmetGoal(input, reacher, everything) + ")";
                 return result;
             }
             break;

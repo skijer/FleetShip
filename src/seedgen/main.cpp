@@ -624,6 +624,7 @@ void SendComboOptions(const Options& options, bool mmStart) {
                                          { "totalPieces", poolPieces },
                                          { "startingGame", startingGame },
                                          { "songs", options.songs },
+                                         { "solo", isSolo },
                                          { "goalMode", goal.either ? "either" : "both" } };
         RequestGame(game, "SetComboOptions", request.dump());
     }
@@ -1476,9 +1477,10 @@ void WriteJsonFile(const std::filesystem::path& path, const nlohmann::json& json
 
 constexpr const char* kOotWinItem = "Triforce";
 
-// Ship ends a solo seed on its Triforce, wherever its win condition puts it.
+// Ship ends a solo seed on its Triforce, wherever its win condition puts it; a hunt is won by its pieces, and games
+// up to unbound0.13.9 dump no Triforce for one.
 void SettleSoloArchipelagoGoal(ComboRando::Archipelago::ExportInput& input, const Options& options) {
-    if (options.soloGame == "oot") {
+    if (options.soloGame == "oot" && !options.goal.hunt) {
         input.goalItem = kOotWinItem;
         input.goalItemGame = ComboRando::GAME_OOT;
     }

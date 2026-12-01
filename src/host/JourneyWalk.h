@@ -33,6 +33,7 @@ class JourneyWalk {
         std::function<nlohmann::json(const std::string& game)> deliveries;
         std::function<Items(const std::string& game)> items;
         std::function<nlohmann::json()> record;
+        std::function<void()> reset;
         InventorySnapshot::Settings settings;
     };
 
@@ -249,6 +250,8 @@ class JourneyWalk {
             StartTravel(step, active);
         } else if (action == "save") {
             StartSave(step, active);
+        } else if (action == "reset") {
+            mHost.reset();
         } else if (action != "wait" && action != "observe" && action != "hold") {
             Fail("unknown step " + action);
         }

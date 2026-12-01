@@ -320,6 +320,12 @@ void ApSession::ReportGoal() {
     mClient.Send({ { "cmd", "StatusUpdate" }, { "status", kGoalStatus } });
 }
 
+void ApSession::Resynchronize() {
+    if (mStage == Stage::Ready) {
+        mClient.Send({ { "cmd", "Sync" } });
+    }
+}
+
 const FleetArchipelagoItem* ApSession::Items(const std::string& game, uint32_t* count) const {
     const auto found = mItems.find(game);
     if (found == mItems.end()) {

@@ -76,6 +76,12 @@ int FleetSeedWorker(int argc, char* argv[]);
 #define BTN_CUSTOM_OCARINA_DISABLE_SONGS ((CONTROLLERBUTTONS_T)0x00200000)
 #define BTN_CUSTOM_OCARINA_PITCH_UP ((CONTROLLERBUTTONS_T)0x00400000)
 #define BTN_CUSTOM_OCARINA_PITCH_DOWN ((CONTROLLERBUTTONS_T)0x00800000)
+#define BTN_CUSTOM_MODIFIER3 ((CONTROLLERBUTTONS_T)0x01000000)
+#define BTN_CUSTOM_MODIFIER4 ((CONTROLLERBUTTONS_T)0x02000000)
+#define BTN_CUSTOM_MODIFIER5 ((CONTROLLERBUTTONS_T)0x04000000)
+#define BTN_CUSTOM_MODIFIER6 ((CONTROLLERBUTTONS_T)0x08000000)
+#define BTN_CUSTOM_MODIFIER7 ((CONTROLLERBUTTONS_T)0x10000000)
+#define BTN_CUSTOM_MODIFIER8 ((CONTROLLERBUTTONS_T)0x20000000)
 
 namespace {
 
@@ -156,7 +162,7 @@ std::unique_ptr<ApSession> sArchipelago;
 std::shared_ptr<FleetSaveMenu> sSaveMenu;
 std::shared_ptr<FleetGui> sFleetGui;
 bool sOpeningSession = false;
-bool sCreatedStartPending = false;
+bool sSessionStartPending = false;
 SettingsSync sSettingsSync;
 int sMode = 0;
 GameIndex sLobbyStart = Oot;
@@ -316,6 +322,14 @@ int RandomizerGenerationState() {
 
 SlotLock sSlotLock;
 
+// The file of a run that has no save list: Archipelago's, or the one named on the command line.
+struct FixedFile {
+    std::filesystem::path seed;
+    std::filesystem::path session;
+    int slot = 0;
+};
+std::optional<FixedFile> sFixedFile;
+
 // A second Fleet window opening the same file would restore its snapshot over this window's working saves.
 void OpenSession(const std::filesystem::path& seed, const std::filesystem::path& directory, int slot) {
     std::filesystem::create_directories(directory);
@@ -330,6 +344,11 @@ void OpenSession(const std::filesystem::path& seed, const std::filesystem::path&
     }
 }
 
+void OpenFixedFile(const FixedFile& file) {
+    OpenSession(file.seed, file.session, file.slot);
+    sFixedFile = file;
+}
+
 bool BeginCreatedSave(int slot) {
     if (!sSaveMenu) {
         return false;
@@ -342,12 +361,23 @@ bool BeginCreatedSave(int slot) {
     return true;
 }
 
-void FinishCreatedSave() {
-    sSaveMenu->Complete();
-    sCreatedStartPending = true;
+void StartSessionAtFrameEnd() {
+    sSessionStartPending = true;
     sOpeningSession = true;
     sFleetGui->GetMenu()->Hide();
     sFleetGui->SetLoading("Loading save...");
+}
+
+GameIndex SessionStartGame() {
+    if (sMode != 0) {
+        return sLobbyStart;
+    }
+    return sSession.ResumeGame() == "mm" ? Mm : Oot;
+}
+
+void FinishCreatedSave() {
+    sSaveMenu->Complete();
+    StartSessionAtFrameEnd();
 }
 
 bool IsRuntimeTest() {
@@ -501,6 +531,16 @@ void RequestFromStartedGames(const char* op) {
     }
 }
 
+// Without a save list no file select could choose the file again: it restarts from its last save.
+void RestartFixedFile() {
+    OpenFixedFile(FixedFile(*sFixedFile));
+    if (sArchipelago) {
+        sArchipelago->Resynchronize();
+    }
+    StartSessionAtFrameEnd();
+    std::cout << "[fleet] session restarted from its last save" << std::endl;
+}
+
 // The games and Fleet stay loaded: both games leave the session for their title, then their file select.
 void CloseSession() {
     RequestFromStartedGames("EndSession");
@@ -508,10 +548,14 @@ void CloseSession() {
     sSlotLock.Release();
     RequestFromStartedGames("ReloadSaveFiles");
     sOpeningSession = false;
-    sCreatedStartPending = false;
+    sSessionStartPending = false;
     sPendingSwitch.reset();
     if (sSaveMenu != nullptr) {
         sSaveMenu->Reopen();
+    }
+    if (sFixedFile) {
+        RestartFixedFile();
+        return;
     }
     sFleetGui->GetMenu()->Hide();
     sFleetGui->SetLoading("");
@@ -1236,6 +1280,7 @@ std::unique_ptr<JourneyWalk> CreateJourneyWalk() {
                 },
             .items = [](const std::string& game) { return ListItemsOf(sGames[IndexOf(game.c_str())]); },
             .record = [] { return nlohmann::json(sSession.ObtainedChecks()); },
+            .reset = ResetActiveGame,
             .settings = [](const std::string& game) { return Ship::GameRegistry::Get(game)->ConsoleVariables; } });
 }
 
@@ -1380,8 +1425,10 @@ void RequestSmokeSwitch(GameIndex source) {
 void ResetSessionForSmoke() {
     const int slot = nlohmann::json::parse(sSession.Description()).at("slot");
     ResetActiveGame();
-    if (sSession.Enabled() || GetSession() != nullptr) {
-        throw std::runtime_error("reset smoke: the session stayed open after the reset");
+    const bool shouldStayOpen = sFixedFile.has_value();
+    if (sSession.Enabled() != shouldStayOpen) {
+        throw std::runtime_error(shouldStayOpen ? "reset smoke: the session did not restart"
+                                                : "reset smoke: the session stayed open after the reset");
     }
     for (const HostedGame& hosted : sGames) {
         if (hosted.fiber == nullptr) {
@@ -1393,18 +1440,33 @@ void ResetSessionForSmoke() {
                                      " kept playing the closed session");
         }
     }
-    if (sSaveMenu == nullptr || !sSaveMenu->Enabled()) {
+    const bool hasFileSelect = sSaveMenu != nullptr && sSaveMenu->Enabled();
+    if (!shouldStayOpen && !hasFileSelect) {
         throw std::runtime_error("reset smoke: Fleet's file select did not come back");
     }
-    sSaveMenu->Automate(slot, true);
+    if (hasFileSelect) {
+        sSaveMenu->Automate(slot, true);
+    }
     sSmokeResetsLeft--;
     sSmokeResetsDone++;
     sSmokeSwitchesDone = 0;
     std::cout << "[fleet] reset smoke: session closed in-process, reopening slot " << slot << std::endl;
 }
 
+bool IsPlayingSession(GameIndex game) {
+    const auto status = nlohmann::json::parse(sGames[game].module->Request("RuntimeStatus"), nullptr, false);
+    return status.is_object() && status.value("playing", false);
+}
+
 void CountSmokeFrame(GameIndex game) {
     if (sSmokeFrames <= 0 || ++sFramesRun[game] % sSmokeFrames != 0) {
+        return;
+    }
+    if (sMode != 0 && sSession.Enabled() && !IsPlayingSession(game)) {
+        return;
+    }
+    if (sMode != 0 && sSmokeResetsLeft > 0) {
+        ResetSessionForSmoke();
         return;
     }
     if (sMode != 0) {
@@ -1605,9 +1667,9 @@ void FrameEnd(const char* game) {
     CatchUpParkedGame(game);
     sSession.CommitIfRequested();
     PumpArchipelago();
-    if (sCreatedStartPending) {
-        sCreatedStartPending = false;
-        const GameIndex target = sSession.ResumeGame() == "mm" ? Mm : Oot;
+    if (sSessionStartPending) {
+        sSessionStartPending = false;
+        const GameIndex target = SessionStartGame();
         const std::string payload = nlohmann::json{
             { "session", true }, { "slot", nlohmann::json::parse(sSession.Description()).at("slot") }
         }.dump();
@@ -1618,7 +1680,7 @@ void FrameEnd(const char* game) {
         } else {
             RequestSwitch(game, &destination);
         }
-        std::cout << "[fleet] named file starting in the existing window" << std::endl;
+        std::cout << "[fleet] file starting in the existing window" << std::endl;
     }
     if (sMode == 0) {
         sFleetGui->Capture(game);
@@ -1739,7 +1801,7 @@ void FrameEnd(const char* game) {
                 sFleetGui->SetLoading("Loading save...");
                 sSaveMenu->Complete();
                 sFleetGui->GetMenu()->Hide();
-                const GameIndex target = sSession.ResumeGame() == "mm" ? Mm : Oot;
+                const GameIndex target = SessionStartGame();
                 const std::string payload = nlohmann::json{ { "session", true }, { "slot", ready->slot } }.dump();
                 const FleetDestination destination = { .game = sGames[target].module->Name(),
                                                        .payloadJson = payload.c_str() };
@@ -2071,7 +2133,7 @@ bool ParseOptions(int argc, char* argv[], Options& options) {
            (!(options.smokeItems || options.smokePortals || options.smokeCycle) ||
             (options.smokeFrames > 0 && (!options.seedPath.empty() || options.smokeNew >= 0))) &&
            (options.smokeNew < 0 || (options.hidden && options.smokeFrames > 0 && options.seedPath.empty())) &&
-           (options.smokeResets == 0 || options.smokeNew >= 0);
+           (options.smokeResets == 0 || options.smokeNew >= 0 || !options.seedPath.empty());
 }
 
 // "copy:0:1" or "erase:0:0": the file select's own copy and erase, run before the save list is used.
@@ -2164,6 +2226,12 @@ void OpenWindow(const Options& options) {
         BTN_CUSTOM_OCARINA_DISABLE_SONGS,
         BTN_CUSTOM_OCARINA_PITCH_UP,
         BTN_CUSTOM_OCARINA_PITCH_DOWN,
+        BTN_CUSTOM_MODIFIER3,
+        BTN_CUSTOM_MODIFIER4,
+        BTN_CUSTOM_MODIFIER5,
+        BTN_CUSTOM_MODIFIER6,
+        BTN_CUSTOM_MODIFIER7,
+        BTN_CUSTOM_MODIFIER8,
     })));
     auto archive = std::filesystem::path(options.ootDirectory) / "soh.o2r";
     if (!std::filesystem::exists(archive)) {
@@ -2322,7 +2390,7 @@ int RunFleet(int argc, char* argv[]) {
         const std::filesystem::path directory = options.sessionDirectory.empty()
                                                     ? seedPath.parent_path() / (seedPath.stem().string() + ".fleet")
                                                     : std::filesystem::path(options.sessionDirectory);
-        OpenSession(seedPath, directory, options.slot);
+        OpenFixedFile({ seedPath, directory, options.slot });
         if (!options.explicitStart) {
             options.start = sSession.ResumeGame() == "mm" ? Mm : Oot;
         }
@@ -2350,7 +2418,7 @@ int RunFleet(int argc, char* argv[]) {
         options.start = options.mode == 2 ? Mm : Oot;
         // The archipelago mod registers its items as the games load, so the session must exist before they attach.
         if (sArchipelago->IsActive()) {
-            OpenSession(sArchipelago->SeedPath(), sArchipelago->SessionDirectory(), 0);
+            OpenFixedFile({ sArchipelago->SeedPath(), sArchipelago->SessionDirectory(), 0 });
             options.start = sSession.ResumeGame() == "mm" ? Mm : Oot;
         } else {
             sArchipelago.reset();

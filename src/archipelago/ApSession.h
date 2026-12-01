@@ -47,6 +47,8 @@ class ApSession {
     const std::string& Mode() const;
     void ReportObtained(const std::string& game, const std::string& check);
     void ReportGoal();
+    // A session restarted from its last save forgot what arrived since: the server sends every item again.
+    void Resynchronize();
     const FleetArchipelagoItem* Items(const std::string& game, uint32_t* count) const;
     std::vector<std::string> TakeMessages();
 

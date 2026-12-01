@@ -1283,11 +1283,15 @@ std::unique_ptr<EnemyWalk> CreateEnemyWalk(GameIndex watched) {
 std::unique_ptr<ItemTextWalk> CreateItemTextWalk(GameIndex watched) {
     constexpr int kLowestResolution = 3;
     const std::string game = sGames[watched].module->Name();
+    const char* collisionViewer = watched == Oot ? "gDeveloperTools.ColViewer.Enabled" : "gCollisionViewer.Enabled";
     ItemTextWalk::Host host = {
         .game = game,
         .settings = Ship::GameRegistry::Get(game)->ConsoleVariables,
-        .forcedSettings = { { "gDeveloperTools.ColViewer.Enabled", 0 }, { CVAR_LOW_RES_MODE, kLowestResolution } },
+        .forcedSettings = { { collisionViewer, 0 },
+                            { CVAR_LOW_RES_MODE, kLowestResolution },
+                            { "gEnhancements.Dialogue.FastText", 1 } },
         .request = RequestTest,
+        .travel = TravelTo,
         .grab = FrameCapture::Grab,
     };
     return std::make_unique<ItemTextWalk>(InstallFolder() / "logs" / ("fleet-item-text-walk-" + game), std::move(host));
@@ -2039,8 +2043,8 @@ bool ParseOptions(int argc, char* argv[], Options& options) {
             options.transitionWalk = value == "1";
         } else if (flag == "--transition-walk-only") {
             options.transitionWalkOnly = value;
-        } else if (flag == "--item-text-walk" && value == "oot") {
-            options.itemTextWalkGame = Oot;
+        } else if (flag == "--item-text-walk" && (value == "oot" || value == "mm")) {
+            options.itemTextWalkGame = value == "mm" ? Mm : Oot;
         } else if (flag == "--enemy-walk" && (value == "oot" || value == "mm")) {
             options.enemyWalkGame = value == "mm" ? Mm : Oot;
         } else if (flag == "--enemy-walk-only") {

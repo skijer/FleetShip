@@ -34,6 +34,7 @@ class ItemTextWalk {
         std::vector<Setting> forcedSettings;
         std::function<nlohmann::json(const std::string& game, const std::string& op, const nlohmann::json& input)>
             request;
+        std::function<void(const std::string& from, const std::string& to)> travel;
         std::function<std::optional<FrameCapture::Frame>()> grab;
     };
 
@@ -54,6 +55,9 @@ class ItemTextWalk {
 
     void Advance(const std::string& active) {
         if (active != mHost.game) {
+            if (mStep != Step::Finished) {
+                mHost.travel(active, mHost.game);
+            }
             return;
         }
         switch (mStep) {

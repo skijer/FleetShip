@@ -1049,10 +1049,24 @@ SpoilerParts PartsOf(const Fill& fill, const Options& options) {
     return parts;
 }
 
+// Mod pairs and the families the seed shares, as the OoT and MM names of one item.
+std::vector<ComboRando::CwSharedPair> ListSharedTwins(const Fill& fill, const Options& options) {
+    std::vector<ComboRando::CwSharedPair> twins = ComboRando::ResolveSharedPairs(
+        ComboRando::EncodeUnsharedSpec(options.unsharedPairs), fill.mmDump, fill.ootDump);
+    for (int family = 0; family < ComboRando::SF_COUNT; family++) {
+        const ComboRando::SharedFamilyDef& def = ComboRando::SharedFamilyByIndex(family);
+        if (def.mmHasItem && (options.sharedMask & (uint64_t{ 1 } << family)) != 0) {
+            twins.push_back({ def.ootName, def.mmName, "" });
+        }
+    }
+    return twins;
+}
+
 nlohmann::json BuildSpoiler(const Fill& fill, const Options& options) {
     return ComposeSpoiler(PartsOf(fill, options), [&](const nlohmann::json& foreign) {
         return ComboRando::Generate(fill.masterSeed, fill.ootDump, fill.ootHintDump, fill.mmDump, foreign,
-                                    fill.result.spoilerJson, fill.requiredness);
+                                    fill.result.spoilerJson, fill.requiredness,
+                                    ListSharedTwins(fill, options));
     });
 }
 

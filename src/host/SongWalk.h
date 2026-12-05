@@ -15,6 +15,8 @@
 #include <nlohmann/json.hpp>
 #include <ship/config/ConsoleVariable.h>
 
+#include "TextboxRules.h"
+
 class SongWalk {
   public:
     struct Host {
@@ -86,8 +88,27 @@ class SongWalk {
     static constexpr int kMmMilkRoad = 0x22;
     static constexpr int kSceneBefore = -2;
 
+    static Step BuildTextboxStep(const std::string& name, const std::string& game, const std::string& hexTextId) {
+        Step step;
+        step.name = name;
+        step.start = game;
+        step.requests = { { game, "text:" + hexTextId } };
+        step.arrival = game;
+        step.mustSee = { { game, "shown" }, { game, "closed" } };
+        return step;
+    }
+
     static std::vector<Step> BuildSteps() {
-        return {
+        std::vector<Step> steps = {
+            BuildTextboxStep("minuet warp text in OoT", "oot", "088D"),
+            BuildTextboxStep("bolero warp text in OoT", "oot", "088E"),
+            BuildTextboxStep("serenade warp text in OoT", "oot", "088F"),
+            BuildTextboxStep("requiem warp text in OoT", "oot", "0890"),
+            BuildTextboxStep("nocturne warp text in OoT", "oot", "0891"),
+            BuildTextboxStep("prelude warp text in OoT", "oot", "0892"),
+            BuildTextboxStep("soaring engraving text in MM", "mm", "0C02"),
+        };
+        const std::vector<Step> travels = {
             { "only the Milk Road owl in MM",
               "mm",
               { { "mm", "owls:32" } },
@@ -132,6 +153,8 @@ class SongWalk {
               kSceneBefore,
               { { "oot", "refused" }, { "oot", "closed" } } },
         };
+        steps.insert(steps.end(), travels.begin(), travels.end());
+        return steps;
     }
 
     void Write(const nlohmann::json& line) {
@@ -168,6 +191,7 @@ class SongWalk {
             mTargetScene = mRecord["sceneBefore"][step.arrival].get<int>();
         }
         mSeen.clear();
+        mHasForbiddenText = false;
         mStarted = true;
         mWaitedFrames = 0;
         mLandedFrames = 0;
@@ -185,6 +209,11 @@ class SongWalk {
             const std::string text = mHost.settings(game)->GetString(kText, "");
             if (!text.empty()) {
                 event["text"] = text;
+            }
+            const std::string forbidden = FindForbiddenTextboxText(text);
+            if (!forbidden.empty()) {
+                event["forbidden"] = forbidden;
+                mHasForbiddenText = true;
             }
             mRecord["events"].push_back(event);
         }
@@ -221,6 +250,7 @@ class SongWalk {
                 mRecord["debug"][game] = debug;
             }
         }
+        passed = passed && !mHasForbiddenText;
         mRecord["passed"] = passed;
         mRecord["arrival"] = { { "game", step.arrival }, { "scene", status.value("scene", -1) } };
         if (mTargetScene) {
@@ -252,5 +282,6 @@ class SongWalk {
     int mFailures = 0;
     nlohmann::json mRecord;
     std::set<std::string> mSeen;
+    bool mHasForbiddenText = false;
     std::map<std::string, std::string> mLastStates;
 };

@@ -601,7 +601,7 @@ const std::vector<RowRoute>& RowRoutes() {
           .section = "Rando",
           .sidebar = "Item Pool",
           .places = { { "Item Pool", "Item Pool" } },
-          .names = { "Plentiful Items" } },
+          .names = { "Item Pool" } },
         { .game = "mm",
           .section = "Rando",
           .sidebar = "Item Pool",

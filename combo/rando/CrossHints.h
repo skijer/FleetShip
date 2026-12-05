@@ -162,7 +162,8 @@ inline constexpr const char* kStaticHintPrefix = "__STATIC__";
 // All randomness derives from masterSeed through an XOR tag, so the fill's own RNG stream is unaffected.
 inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJson, const std::string& sohHintDumpJson,
                                const std::string& mmDumpJson, const nlohmann::json& foreignArray,
-                               const std::string& spoilerJson, const RequirednessResult& pareDown) {
+                               const std::string& spoilerJson, const RequirednessResult& pareDown,
+                               const std::vector<CwSharedPair>& twins = {}) {
     nlohmann::json out;
     out["version"] = 1;
     nlohmann::json ootHints = nlohmann::json::array();
@@ -739,6 +740,18 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
         Tri area = areaText(c.areaKey);
         std::string text = itemName.en + " can be found " + (c.dungeon ? "hoarded in " : "at ") + area.en + " (OOT)";
         mmGossipPool.push_back({ { "weight", c.required ? 3 : 1 }, { "text", text } });
+    }
+
+    // A shared item placed as OoT's copy still answers for its MM twin, which no check of MM's holds.
+    for (const CwSharedPair& twin : twins) {
+        const auto holdsTwin = [&](const CwPlacedItem& p) { return p.itemGame == GAME_MM && p.item == twin.mmName; };
+        const auto placed = findOotItem(twin.ootName);
+        if (placed == placements.end() || std::any_of(placements.begin(), placements.end(), holdsTwin)) {
+            continue;
+        }
+        if (const std::optional<Tri> area = placementAreaText(placed, false)) {
+            mmItemLocations[twin.mmName] = "in " + area->en + (placed->checkGame == GAME_OOT ? " (OOT)" : "");
+        }
     }
 
     nlohmann::json ootItemAreas = nlohmann::json::object();

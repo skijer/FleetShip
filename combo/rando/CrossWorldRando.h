@@ -732,12 +732,11 @@ inline std::optional<CwItem> TakeOneItem(std::vector<CwItem>& items, Game game, 
     return std::nullopt;
 }
 
-inline void ConfineRewards(CwPlacementPolicy& policy, const std::vector<CwItem>& advItems) {
-    for (const CwItem& item : advItems) {
-        if (IsDungeonRewardItem(item.name)) {
-            policy.confinedRewards.insert({ item.game, item.name });
-        }
-    }
+// The games pool their rewards anywhere for Fleet, so Plentiful copied them; a boss holds each reward once.
+inline void ConfineRewards(CwPlacementPolicy& policy, std::vector<CwItem>& advItems) {
+    std::erase_if(advItems, [&policy](const CwItem& item) {
+        return IsDungeonRewardItem(item.name) && !policy.confinedRewards.insert({ item.game, item.name }).second;
+    });
     std::cout << "[ComboShip] dungeon rewards: " << policy.confinedRewards.size() << " confined to boss rewards\n";
 }
 

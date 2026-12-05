@@ -591,14 +591,14 @@ inline const std::vector<TierLadder>& TierLadders() {
         { SF_MAGIC, { { "Progressive Magic Meter", 3 } }, { { "Progressive Magic", 2 }, { "nei.infinite.magic", 1 } } },
         { SF_BOMBCHU_BAG,
           { { "Bombchu Bag", 4 } },
-          { { "nei.bag.bombchus", 1 }, { "", 2 }, { "nei.infinite.bombchus", 1 } } },
+          { { "nei.bag.bombchus", 1 }, { "nei.progressive.bombchus", 2 }, { "nei.infinite.bombchus", 1 } } },
         { SF_DEKU_STICK_BAG,
           { { "Progressive Stick Capacity", 4 } },
-          { { "nei.bag.deku_sticks", 1 }, { "", 2 }, { "nei.infinite.deku_sticks", 1 } },
+          { { "nei.bag.deku_sticks", 1 }, { "nei.progressive.deku_sticks", 2 }, { "nei.infinite.deku_sticks", 1 } },
           true },
         { SF_DEKU_NUT_BAG,
           { { "Progressive Nut Capacity", 4 } },
-          { { "nei.bag.deku_nuts", 1 }, { "", 2 }, { "nei.infinite.deku_nuts", 1 } },
+          { { "nei.bag.deku_nuts", 1 }, { "nei.progressive.deku_nuts", 2 }, { "nei.infinite.deku_nuts", 1 } },
           true },
     };
     return ladders;

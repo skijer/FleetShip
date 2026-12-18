@@ -770,7 +770,8 @@ struct DungeonItemRow {
 };
 
 struct EntranceChoice {
-    const char* label;
+    const char* variant;
+    bool isCrossGame;
     int native;
     std::vector<size_t> pools;
 };
@@ -779,44 +780,97 @@ struct EntranceRow {
     const char* cvar;
     const char* tooltip;
     std::vector<EntranceChoice> choices;
+    const char* mmCvar = nullptr;
 };
 
 namespace {
+constexpr const char* kMmDungeonShuffle = "gRando.ModOptions.unbound.dungeonShuffle";
+constexpr int kEntranceOff = -1;
+
 const std::vector<EntranceRow> kEntranceRows = {
-    { "Dungeon Entrances",
+    { "Shuffle Dungeon Entrances",
       "gRandoSettings.ShuffleDungeonsEntrances",
-      "Own Game shuffles dungeon entrances within Ocarina of Time; Cross-Game mixes them with Majora's Mask's. "
-      "+ Ganon includes Ganon's Castle.",
-      { { "Off", 0, {} },
-        { "Own Game", 1, {} },
-        { "Own Game + Ganon", 2, {} },
-        { "Cross-Game", 0, { kPoolDungeons } },
-        { "Cross-Game + Ganon", 2, { kPoolDungeons } } } },
-    { "Boss Entrances",
+      "Each dungeon entrance leads into another dungeon.\n\nOff Cross-Game: each game shuffles its own dungeons, "
+      "Ocarina of Time's among themselves and Majora's Mask's among theirs.\nCross-Game: the dungeons of both games "
+      "share one pool, so an Ocarina of Time entrance can lead into a Majora's Mask temple.",
+      { { "Without Ganon's Castle", false, 1, {} },
+        { "With Ganon's Castle", false, 2, {} },
+        { "Without Ganon's Castle", true, 0, { kPoolDungeons } },
+        { "With Ganon's Castle", true, 2, { kPoolDungeons } } },
+      kMmDungeonShuffle },
+    { "Shuffle Boss Entrances",
       "gRandoSettings.ShuffleBossEntrances",
-      "Own Game shuffles boss rooms within Ocarina of Time; Cross-Game swaps boss rooms between both games.",
-      { { "Off", 0, {} },
-        { "Own Game (Age Restricted)", 1, {} },
-        { "Own Game (Full)", 2, {} },
-        { "Cross-Game", 0, { kPoolBosses } } } },
-    { "Interior Entrances",
+      "Each boss door leads into another boss room.\n\nOff Cross-Game: Ocarina of Time's boss rooms only. Age "
+      "Restricted keeps child and adult bosses apart; Full mixes them.\nCross-Game: boss rooms of both games share "
+      "one pool.",
+      { { "Age Restricted", false, 1, {} }, { "Full", false, 2, {} }, { "", true, 0, { kPoolBosses } } } },
+    { "Shuffle Overworld Entrances",
+      "gRandoSettings.ShuffleOverworldEntrances",
+      "The loading zones between Ocarina of Time's overworld areas lead somewhere else in its overworld.\n\nOnly "
+      "within Ocarina of Time: Majora's Mask has no overworld shuffle, so this cannot be Cross-Game.",
+      { { "", false, 1, {} } } },
+    { "Shuffle Interior Entrances",
       "gRandoSettings.ShuffleInteriorsEntrances",
-      "Own Game shuffles Ocarina of Time's interiors among themselves; Cross-Game Doors swaps door interiors between "
-      "both games, Cross-Game every interior.",
-      { { "Off", 0, {} },
-        { "Own Game (Simple)", 1, {} },
-        { "Own Game (All)", 2, {} },
-        { "Cross-Game Doors", 0, { kPoolDoorInteriors } },
-        { "Cross-Game", 0, { kPoolInteriors } } } },
-    { "Grotto Entrances",
+      "Each house, shop or Great Fairy fountain door leads into another interior.\n\nOff Cross-Game: Ocarina of "
+      "Time's interiors only. Simple keeps most houses and the Great Fairies; All adds the Windmill, Link's House, "
+      "the Temple of Time and the Kakariko Potion Shop.\nCross-Game: Doors Only swaps door interiors between both "
+      "games; All swaps every interior.",
+      { { "Simple", false, 1, {} },
+        { "All", false, 2, {} },
+        { "Doors Only", true, 0, { kPoolDoorInteriors } },
+        { "All", true, 0, { kPoolInteriors } } } },
+    { "Shuffle Grotto & Grave Entrances",
       "gRandoSettings.ShuffleGrottosEntrances",
-      "Own Game shuffles Ocarina of Time's grottos; Cross-Game swaps grottos and graves between both games.",
-      { { "Off", 0, {} }, { "Own Game", 1, {} }, { "Cross-Game", 0, { kPoolGrottos } } } },
-    { "Shop Entrances",
+      "Each grotto, grave or small fairy fountain hole leads into another one.\n\nOff Cross-Game: Ocarina of Time's "
+      "grottos and graves only.\nCross-Game: grottos and graves of both games share one pool.",
+      { { "", false, 1, {} }, { "", true, 0, { kPoolGrottos } } } },
+    { "Shuffle Shop Entrances",
       nullptr,
-      "Cross-Game swaps shop entrances between both games.",
-      { { "Off", 0, {} }, { "Cross-Game", 0, { kPoolShops } } } },
+      "Shop doors lead into the other game's shops.\n\nOnly Cross-Game: within Ocarina of Time, shops shuffle with "
+      "the interiors.",
+      { { "", true, 0, { kPoolShops } } } },
 };
+
+std::set<size_t> EntranceRowPools(const EntranceRow& row) {
+    std::set<size_t> pools;
+    for (const auto& choice : row.choices) {
+        pools.insert(choice.pools.begin(), choice.pools.end());
+    }
+    return pools;
+}
+
+bool HasEntranceMode(const EntranceRow& row, bool isCrossGame) {
+    return std::any_of(row.choices.begin(), row.choices.end(),
+                       [&](const EntranceChoice& choice) { return choice.isCrossGame == isCrossGame; });
+}
+
+std::vector<int> EntranceVariants(const EntranceRow& row, bool isCrossGame) {
+    std::vector<int> variants;
+    for (int index = 0; index < static_cast<int>(row.choices.size()); index++) {
+        if (row.choices[index].isCrossGame == isCrossGame) {
+            variants.push_back(index);
+        }
+    }
+    return variants;
+}
+
+// The same variant in the other mode when it has one, so All interiors stay All when crossing games.
+int EntranceChoiceInMode(const EntranceRow& row, bool isCrossGame, const char* variant) {
+    const std::vector<int> variants = EntranceVariants(row, isCrossGame);
+    const auto same = std::find_if(variants.begin(), variants.end(),
+                                   [&](int index) { return std::string_view(row.choices[index].variant) == variant; });
+    return same != variants.end() ? *same : variants.front();
+}
+
+const char* CrossGameTooltip(const EntranceRow& row) {
+    if (!HasEntranceMode(row, true)) {
+        return "Only within Ocarina of Time.";
+    }
+    if (!HasEntranceMode(row, false)) {
+        return "Only between both games.";
+    }
+    return "Shuffle this pool across both games instead of within each game.";
+}
 
 const std::vector<PlacementChoice> kOotDungeonItemChoices = { { "Start With", 0 },
                                                               { "Vanilla", 1 },
@@ -2008,17 +2062,6 @@ void FleetSaveMenu::DrawCrossEntranceRows() {
     KeepGeneralChoices();
 }
 
-void FleetSaveMenu::DrawBossEntranceRow() {
-    const auto boss = std::find_if(kEntranceRows.begin(), kEntranceRows.end(), [](const EntranceRow& row) {
-        return std::string_view(row.cvar != nullptr ? row.cvar : "") == "gRandoSettings.ShuffleBossEntrances";
-    });
-    if (boss == kEntranceRows.end()) {
-        return;
-    }
-    DrawEntranceRow(*boss);
-    KeepGeneralChoices();
-}
-
 bool FleetSaveMenu::IsMmStartingWith(const char* name) const {
     return StartingCount("mm", name) > 0;
 }
@@ -2129,8 +2172,9 @@ void FleetSaveMenu::DrawSeedProgress() {
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ComboRando::ComboMenu_ThemeColor());
     ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0));
     ImGui::PopStyleColor();
-    ImGui::TextWrapped("%s", status.value("detail", std::string("Loading Ocarina of Time, Majora's Mask and every "
-                                                                "installed mod."))
+    ImGui::TextWrapped("%s", status
+                                 .value("detail", std::string("Loading Ocarina of Time, Majora's Mask and every "
+                                                              "installed mod."))
                                  .c_str());
     const std::string count = status.value("count", std::string{});
     if (!count.empty()) {
@@ -2141,8 +2185,7 @@ void FleetSaveMenu::DrawSeedProgress() {
         ImGui::TextWrapped("Attempt %d: the previous layout could not be completed, so a new one is being tried.",
                            attempt);
     }
-    const double elapsed =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - mGenerationStart).count();
+    const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - mGenerationStart).count();
     if (fraction >= kEtaMinimumFraction) {
         const double remaining = elapsed * (1.0 - fraction) / fraction;
         ImGui::Text("Elapsed %s, about %s left", FormatDuration(elapsed).c_str(), FormatDuration(remaining).c_str());
@@ -2226,16 +2269,23 @@ void FleetSaveMenu::DrawCrossEntrances(const ImVec4& theme) {
     }
     for (const EntranceRow& row : kEntranceRows) {
         DrawEntranceRow(row);
-    }
-    if (mPools[kPoolDungeons]) {
-        ComboRando::ComboMenu_PushCheckbox(theme);
-        for (const size_t index : { kPoolExpanded, kPoolDecoupled }) {
-            ImGui::Checkbox(kCrossPools[index].label, &mPools[index]);
+        if (row.mmCvar != nullptr && mPools[kPoolDungeons]) {
+            DrawCrossDungeonOptions(theme);
         }
-        ImGui::SetItemTooltip("A dungeon's way out no longer leads back outside the door that led in.");
-        ComboRando::ComboMenu_PopCheckbox();
     }
     DrawPassages(mPassages, theme);
+}
+
+void FleetSaveMenu::DrawCrossDungeonOptions(const ImVec4& theme) {
+    ImGui::Indent();
+    ComboRando::ComboMenu_PushCheckbox(theme);
+    ImGui::Checkbox(kCrossPools[kPoolExpanded].label, &mPools[kPoolExpanded]);
+    ImGui::SetItemTooltip("Adds Majora's Mask's dungeon-like places to the pool: both Spider Houses, Ikana Castle, "
+                          "the Secret Shrine, Beneath the Well and Pirates' Fortress.");
+    ImGui::Checkbox(kCrossPools[kPoolDecoupled].label, &mPools[kPoolDecoupled]);
+    ImGui::SetItemTooltip("A dungeon's way out no longer leads back outside the door that led in.");
+    ComboRando::ComboMenu_PopCheckbox();
+    ImGui::Unindent();
 }
 
 bool DrawLabeledCombo(const char* id, const char* label, int& value, std::span<const char* const> choices) {
@@ -2260,39 +2310,78 @@ bool DrawLabeledCombo(const char* id, const char* label, int& value, std::span<c
     return changed;
 }
 
-void FleetSaveMenu::DrawEntranceRow(const EntranceRow& row) {
+int FleetSaveMenu::ChosenEntrance(const EntranceRow& row) const {
     const auto oot = GameVariables("oot");
-    if (!oot) {
-        return;
+    const int stored = oot && row.cvar != nullptr ? oot->GetInteger(row.cvar, 0) : 0;
+    const std::set<size_t> rowPools = EntranceRowPools(row);
+    for (int index = 0; index < static_cast<int>(row.choices.size()); index++) {
+        const EntranceChoice& choice = row.choices[index];
+        const bool isChosen =
+            choice.native == stored && std::all_of(rowPools.begin(), rowPools.end(), [&](size_t pool) {
+                const bool isInChoice = std::find(choice.pools.begin(), choice.pools.end(), pool) != choice.pools.end();
+                return mPools[pool] == isInChoice;
+            });
+        if (isChosen) {
+            return index;
+        }
     }
-    std::set<size_t> rowPools;
-    std::vector<const char*> labels;
-    for (const auto& choice : row.choices) {
-        rowPools.insert(choice.pools.begin(), choice.pools.end());
-        labels.push_back(choice.label);
+    return kEntranceOff;
+}
+
+void FleetSaveMenu::ChooseEntrance(const EntranceRow& row, int chosen) {
+    const EntranceChoice* choice = chosen == kEntranceOff ? nullptr : &row.choices[chosen];
+    if (const auto oot = GameVariables("oot"); oot && row.cvar != nullptr) {
+        oot->SetInteger(row.cvar, choice != nullptr ? choice->native : 0);
+        oot->Save();
     }
-    const int stored = row.cvar != nullptr ? oot->GetInteger(row.cvar, 0) : 0;
-    const auto isChosen = [&](const EntranceChoice& choice) {
-        return choice.native == stored && std::all_of(rowPools.begin(), rowPools.end(), [&](size_t pool) {
-                   const bool isInChoice =
-                       std::find(choice.pools.begin(), choice.pools.end(), pool) != choice.pools.end();
-                   return mPools[pool] == isInChoice;
-               });
-    };
-    const auto found = std::find_if(row.choices.begin(), row.choices.end(), isChosen);
-    int shown = found == row.choices.end() ? 0 : static_cast<int>(found - row.choices.begin());
+    if (const auto mm = GameVariables("mm"); mm && row.mmCvar != nullptr) {
+        mm->SetInteger(row.mmCvar, choice != nullptr && !choice->isCrossGame ? 1 : 0);
+        mm->Save();
+    }
+    for (const size_t pool : EntranceRowPools(row)) {
+        mPools[pool] =
+            choice != nullptr && std::find(choice->pools.begin(), choice->pools.end(), pool) != choice->pools.end();
+    }
+}
+
+void FleetSaveMenu::DrawEntranceRow(const EntranceRow& row) {
+    const int chosen = ChosenEntrance(row);
+    const bool isShuffled = chosen != kEntranceOff;
     ImGui::PushID(row.label);
-    if (DrawLabeledCombo("##entrances", row.label, shown, labels)) {
-        const EntranceChoice& choice = row.choices[shown];
-        if (row.cvar != nullptr) {
-            oot->SetInteger(row.cvar, choice.native);
-            oot->Save();
-        }
-        for (const size_t pool : rowPools) {
-            mPools[pool] = std::find(choice.pools.begin(), choice.pools.end(), pool) != choice.pools.end();
-        }
+    ComboRando::ComboMenu_PushCheckbox(ComboRando::ComboMenu_ThemeColor());
+    bool shuffle = isShuffled;
+    if (ImGui::Checkbox(row.label, &shuffle)) {
+        ChooseEntrance(row, shuffle ? 0 : kEntranceOff);
     }
     ImGui::SetItemTooltip("%s", row.tooltip);
+    ImGui::SameLine();
+    const bool canChooseMode = isShuffled && HasEntranceMode(row, true) && HasEntranceMode(row, false);
+    bool isCrossGame = isShuffled ? row.choices[chosen].isCrossGame : !HasEntranceMode(row, false);
+    ImGui::BeginDisabled(!canChooseMode);
+    if (ImGui::Checkbox("Cross-Game", &isCrossGame)) {
+        ChooseEntrance(row, EntranceChoiceInMode(row, isCrossGame, row.choices[chosen].variant));
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", CrossGameTooltip(row));
+    }
+    ComboRando::ComboMenu_PopCheckbox();
+    const std::vector<int> variants = isShuffled ? EntranceVariants(row, isCrossGame) : std::vector<int>{};
+    if (variants.size() > 1) {
+        std::vector<const char*> labels;
+        for (const int index : variants) {
+            labels.push_back(row.choices[index].variant);
+        }
+        int shown = static_cast<int>(std::find(variants.begin(), variants.end(), chosen) - variants.begin());
+        ImGui::Indent();
+        ImGui::SetNextItemWidth(220);
+        ComboRando::ComboMenu_PushCombobox(ComboRando::ComboMenu_ThemeColor());
+        if (ImGui::Combo("##variant", &shown, labels.data(), static_cast<int>(labels.size()))) {
+            ChooseEntrance(row, variants[shown]);
+        }
+        ComboRando::ComboMenu_PopCombobox();
+        ImGui::Unindent();
+    }
     ImGui::PopID();
 }
 
@@ -3266,7 +3355,7 @@ void FleetSaveMenu::DrawShareBar(const ImVec4& theme) {
     ImGui::SetItemTooltip("Mod items get an extra copy in the pool.");
     DrawShareList(theme);
     ImGui::TextDisabled(mShareChoices.ArePairsKnown() ? "A shared item counts for both games. Applied at generation."
-                                       : "Mod items join this list once the item pool is computed.");
+                                                      : "Mod items join this list once the item pool is computed.");
 }
 
 void FleetSaveMenu::DrawPlandomizerPage() {

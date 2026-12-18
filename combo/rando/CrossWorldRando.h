@@ -138,7 +138,7 @@ inline int CountPoolTriforcePieces(const std::string& sohDumpJson, const std::st
 using Game = GameId;
 
 // Only JUNK is ever discardable, independently of `advancement`.
-enum class CwCat { JUNK, LESSER, HEALTH, BOSS_KEY, SMALL_KEY, TOKEN, MAJOR, MASK, STRAY_FAIRY, UNKNOWN };
+enum class CwCat { JUNK, LESSER, HEALTH, BOSS_KEY, SMALL_KEY, TOKEN, MAJOR, MASK, STRAY_FAIRY, SOUL, UNKNOWN };
 
 inline CwCat CwCatFromName(const std::string& s) {
     if (s == "junk")
@@ -159,6 +159,8 @@ inline CwCat CwCatFromName(const std::string& s) {
         return CwCat::MASK;
     if (s == "strayFairy")
         return CwCat::STRAY_FAIRY;
+    if (s == "soul")
+        return CwCat::SOUL;
     return CwCat::UNKNOWN;
 }
 
@@ -182,6 +184,8 @@ inline const char* CwCatName(CwCat c) {
             return "mask";
         case CwCat::STRAY_FAIRY:
             return "strayFairy";
+        case CwCat::SOUL:
+            return "soul";
         default:
             return "unknown";
     }
@@ -1703,7 +1707,8 @@ CrossWorldCombinedFill(const std::string& sohDumpJson, const std::string& mmDump
                     if (allowed.empty()) {
                         break;
                     }
-                    if (zones != nullptr && (item.cat == CwCat::MAJOR || item.cat == CwCat::MASK)) {
+                    if (zones != nullptr &&
+                        (item.cat == CwCat::MAJOR || item.cat == CwCat::MASK || item.cat == CwCat::SOUL)) {
                         std::vector<size_t> zoned;
                         for (size_t slot : allowed) {
                             if (allChecks[candidates[slot]].game != item.game) {

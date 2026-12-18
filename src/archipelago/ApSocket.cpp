@@ -248,9 +248,9 @@ class SchannelChannel final : public TlsChannel {
         token = { 0, SECBUFFER_TOKEN, nullptr };
         SecBufferDesc output = { SECBUFFER_VERSION, 1, &token };
         DWORD flags = 0;
-        const SECURITY_STATUS status = InitializeSecurityContextA(
-            &mCredentials, mHasContext ? &mContext : nullptr, const_cast<SEC_CHAR*>(host.c_str()), kContextFlags, 0,
-            0, input, 0, &mContext, &output, &flags, nullptr);
+        const SECURITY_STATUS status = InitializeSecurityContextA(&mCredentials, mHasContext ? &mContext : nullptr,
+                                                                  const_cast<SEC_CHAR*>(host.c_str()), kContextFlags, 0,
+                                                                  0, input, 0, &mContext, &output, &flags, nullptr);
         mHasContext = true;
         return status;
     }
@@ -259,7 +259,8 @@ class SchannelChannel final : public TlsChannel {
         if (token.pvBuffer == nullptr) {
             return true;
         }
-        const bool sent = token.cbBuffer == 0 || SendAll(mSocket, static_cast<const char*>(token.pvBuffer), token.cbBuffer);
+        const bool sent =
+            token.cbBuffer == 0 || SendAll(mSocket, static_cast<const char*>(token.pvBuffer), token.cbBuffer);
         FreeContextBuffer(token.pvBuffer);
         token.pvBuffer = nullptr;
         return sent;
@@ -347,8 +348,9 @@ template <class Function> bool Bind(void* library, const char* name, Function& f
 const OpenSsl* LoadOpenSsl() {
     static const OpenSsl loaded = [] {
         OpenSsl ssl;
-        for (const char* name : { "libssl.so.3", "libssl.so.1.1", "libssl.so", "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
-                                  "/usr/local/opt/openssl@3/lib/libssl.3.dylib" }) {
+        for (const char* name :
+             { "libssl.so.3", "libssl.so.1.1", "libssl.so", "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
+               "/usr/local/opt/openssl@3/lib/libssl.3.dylib" }) {
             ssl.library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
             if (ssl.library != nullptr) {
                 break;
@@ -358,7 +360,8 @@ const OpenSsl* LoadOpenSsl() {
             return ssl;
         }
         const bool bound =
-            Bind(ssl.library, "OPENSSL_init_ssl", ssl.InitSsl) && Bind(ssl.library, "TLS_client_method", ssl.ClientMethod) &&
+            Bind(ssl.library, "OPENSSL_init_ssl", ssl.InitSsl) &&
+            Bind(ssl.library, "TLS_client_method", ssl.ClientMethod) &&
             Bind(ssl.library, "SSL_CTX_new", ssl.NewContext) && Bind(ssl.library, "SSL_CTX_free", ssl.FreeContext) &&
             Bind(ssl.library, "SSL_CTX_set_default_verify_paths", ssl.UseDefaultVerifyPaths) &&
             Bind(ssl.library, "SSL_CTX_set_verify", ssl.SetVerify) && Bind(ssl.library, "SSL_new", ssl.NewSession) &&

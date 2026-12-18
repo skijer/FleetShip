@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "ApClient.h"
+#include "rando/CrossHints.h"
 
 class ComboSession;
 
@@ -47,6 +48,8 @@ class ApSession {
     const std::string& Mode() const;
     void ReportObtained(const std::string& game, const std::string& check);
     void ReportGoal();
+    // The game showed one of the seed's hints; its places become Archipelago hints for the whole room.
+    void RevealHint(const std::string& game, const std::string& hintKey);
     // A session restarted from its last save forgot what arrived since: the server sends every item again.
     void Resynchronize();
     const FleetArchipelagoItem* Items(const std::string& game, uint32_t* count) const;
@@ -62,6 +65,10 @@ class ApSession {
     void HandlePrint(const nlohmann::json& command);
     void LoadExport(const std::string& exportId);
     void ComposeSeed(const nlohmann::json& scouted);
+    ComboRando::RemoteItemAreas ListRemoteItemAreas() const;
+    ComboRando::ForeignItemNames
+    ListForeignItems(const std::vector<ComboRando::Archipelago::ScoutedItem>& placed) const;
+    void KeepHintTargets(const nlohmann::json& seed);
     void DeliverPending(ComboSession* session);
     void SendObtainedChecks(ComboSession* session);
     std::string PlayerName(int slot) const;
@@ -93,6 +100,9 @@ class ApSession {
     std::map<std::string, int64_t> mLocationIds;
     std::map<std::string, std::string> mLocationGames;
     std::map<int64_t, std::string> mPendingItems;
+    nlohmann::json mItemLocations;
+    std::map<std::string, nlohmann::json> mHintTargets;
+    std::set<std::string> mRevealedHints;
     std::map<std::string, std::vector<FleetArchipelagoItem>> mItems;
     std::deque<std::string> mStrings;
     std::vector<std::string> mMessages;

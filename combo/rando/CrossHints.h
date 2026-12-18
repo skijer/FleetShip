@@ -4,15 +4,19 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <initializer_list>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 
+#include "ArchipelagoExport.h"
 #include "ComboPlaythrough.h"
 #include "CrossWorldRando.h"
 
@@ -159,28 +163,55 @@ inline const std::array<Preset, 4>& HintPresets() {
 inline constexpr const char* kGanondorfHintKey = "__GANONDORF__";
 inline constexpr const char* kStaticHintPrefix = "__STATIC__";
 
+// An Archipelago location in another player's world, with the words a hint uses for it.
+struct RemotePlace {
+    std::string text;
+    int player = 0;
+    int64_t location = 0;
+};
+
+// Where Archipelago put items of this seed that no check of its own holds.
+using RemoteItemAreas = std::map<std::pair<GameId, std::string>, RemotePlace>;
+
+// Another Archipelago player's item on a check of this seed, by its Archipelago::ForeignKey.
+struct ArchipelagoItemName {
+    std::string name;
+    bool isProgression = false;
+};
+using ForeignItemNames = std::map<std::string, ArchipelagoItemName>;
+
+struct HintInput {
+    uint32_t masterSeed = 0;
+    std::string ootDump;
+    std::string ootHintDump;
+    std::string mmDump;
+    nlohmann::json foreign = nlohmann::json::array();
+    std::string spoiler;
+    RequirednessResult requiredness;
+    std::vector<CwSharedPair> twins;
+    RemoteItemAreas remoteItemAreas;
+    ForeignItemNames foreignItems;
+};
+
 // All randomness derives from masterSeed through an XOR tag, so the fill's own RNG stream is unaffected.
-inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJson, const std::string& sohHintDumpJson,
-                               const std::string& mmDumpJson, const nlohmann::json& foreignArray,
-                               const std::string& spoilerJson, const RequirednessResult& pareDown,
-                               const std::vector<CwSharedPair>& twins = {}) {
+inline nlohmann::json Generate(const HintInput& input) {
     nlohmann::json out;
     out["version"] = 1;
     nlohmann::json ootHints = nlohmann::json::array();
     nlohmann::json mmGossipPool = nlohmann::json::array();
     nlohmann::json mmItemLocations = nlohmann::json::object();
 
-    CwRng rng(masterSeed ^ 0x48494E54u);
+    CwRng rng(input.masterSeed ^ 0x48494E54u);
 
     nlohmann::json hintDump, staticDump, mmDump;
     try {
-        hintDump = nlohmann::json::parse(sohHintDumpJson);
+        hintDump = nlohmann::json::parse(input.ootHintDump);
     } catch (...) { hintDump = nlohmann::json::object(); }
     try {
-        staticDump = nlohmann::json::parse(sohDumpJson);
+        staticDump = nlohmann::json::parse(input.ootDump);
     } catch (...) { staticDump = nlohmann::json::object(); }
     try {
-        mmDump = nlohmann::json::parse(mmDumpJson);
+        mmDump = nlohmann::json::parse(input.mmDump);
     } catch (...) { mmDump = nlohmann::json::object(); }
 
     const auto options = hintDump.value("options", nlohmann::json::object());
@@ -236,6 +267,9 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
     // Mod items have no hint text of their own in OoT's dump, so they are named by their display name.
     auto itemHintAndWeight = [&](GameId itemGame, const std::string& itemKey,
                                  bool required) -> std::pair<nlohmann::json, uint32_t> {
+        if (const auto foreignItem = input.foreignItems.find(itemKey); foreignItem != input.foreignItems.end()) {
+            return { clearHint(foreignItem->second.name), 1u };
+        }
         if (itemGame == GAME_OOT) {
             auto it = ootItemHints.find(itemKey);
             nlohmann::json hint = it != ootItemHints.end() ? it->second : nlohmann::json::object();
@@ -252,7 +286,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
 
     // Hint text must name a trap's disguise, never the trap itself.
     std::unordered_map<std::string, std::string> disguiseByCheck;
-    for (auto& fm : foreignArray) {
+    for (auto& fm : input.foreign) {
         std::string fake = fm.value("fakeItemName", "");
         if (!fake.empty())
             disguiseByCheck.emplace(fm.value("checkGame", "") + ":" + fm.value("checkName", ""), std::move(fake));
@@ -264,7 +298,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
         return itemHintAndWeight(itemGame, it->second, false).first;
     };
 
-    for (auto& fm : foreignArray) {
+    for (auto& fm : input.foreign) {
         if (fm.value("checkGame", "") != "oot" || fm.value("itemGame", "") != "mm")
             continue;
         std::string itemName = fm.value("itemName", "");
@@ -275,7 +309,17 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
             mmItemLocations[itemName] = "in " + area + " (OOT)";
     }
 
-    auto placements = ParseSpoilerPlacements(spoilerJson, sohDumpJson, mmDumpJson);
+    auto placements = ParseSpoilerPlacements(input.spoiler, input.ootDump, input.mmDump);
+    // Another Archipelago player's item is hinted by the name its server gave it, or never.
+    std::erase_if(placements, [&](const CwPlacedItem& p) {
+        return Archipelago::IsForeignKey(p.item) && !input.foreignItems.contains(p.item);
+    });
+    for (CwPlacedItem& placed : placements) {
+        if (const auto foreignItem = input.foreignItems.find(placed.item); foreignItem != input.foreignItems.end()) {
+            placed.advancement = foreignItem->second.isProgression;
+            placed.major = foreignItem->second.isProgression;
+        }
+    }
     // Unfiltered by advancement: always-hint checks may hold non-advancement items.
     std::unordered_map<std::string, size_t> ootPlacementIndex;
     for (size_t i = 0; i < placements.size(); ++i)
@@ -299,7 +343,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
     loadNonHintable("oot:", staticDump);
     loadNonHintable("mm:", mmDump);
     try {
-        for (auto& sk : nlohmann::json::parse(spoilerJson).value("startKnown", nlohmann::json::array()))
+        for (auto& sk : nlohmann::json::parse(input.spoiler).value("startKnown", nlohmann::json::array()))
             nonHintable.insert(sk.value("checkGame", "") + ":" + sk.value("checkName", ""));
     } catch (...) {}
 
@@ -315,8 +359,8 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
         c.itemGame = p.itemGame;
         c.itemKey = p.item;
         std::string checkKey = (p.checkGame == GAME_OOT ? "oot:" : "mm:") + p.check;
-        auto reqIt = pareDown.requiredByCheck.find(checkKey);
-        c.required = reqIt != pareDown.requiredByCheck.end() && reqIt->second;
+        auto reqIt = input.requiredness.requiredByCheck.find(checkKey);
+        c.required = reqIt != input.requiredness.requiredByCheck.end() && reqIt->second;
         c.hintable = !nonHintable.count(checkKey);
         if (p.checkGame == GAME_OOT) {
             auto it = ootChecks.find(p.check);
@@ -347,7 +391,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
         if (c.hintable && c.required && !c.areaKey.empty())
             areaHasHintableRequired.insert(c.areaKey);
     std::vector<std::string> requiredAreas, foolishAreas;
-    for (auto& entry : pareDown.areaHasRequired) {
+    for (auto& entry : input.requiredness.areaHasRequired) {
         const std::string& key = entry.first;
         if (key.find("Unknown") != std::string::npos)
             continue;
@@ -387,14 +431,57 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
             return std::nullopt;
         return areaText("oot:" + ck->second.area);
     };
-    auto itemAreaText = [&](const char* itemName, bool yourPocket = false) -> std::optional<Tri> {
-        auto it = findOotItem(itemName);
-        // The pool may carry only the progressive chain that grants the concrete item a hint names.
-        if (it == placements.end())
-            it = findOotItem("Progressive " + std::string(itemName));
-        if (it == placements.end())
+    // An Archipelago hint names the exact check, which only a clear hint may give away about this seed's world.
+    auto checkTarget = [&](GameId game, const std::string& check) -> nlohmann::json {
+        if (hintClarity < 2) {
+            return nullptr;
+        }
+        return { { "game", Archipelago::GameKey(game) }, { "check", check } };
+    };
+    struct HintPlace {
+        Tri area;
+        nlohmann::json target;
+    };
+    auto placementPlace = [&](std::vector<CwPlacedItem>::const_iterator it,
+                              bool yourPocket) -> std::optional<HintPlace> {
+        std::optional<Tri> area = placementAreaText(it, yourPocket);
+        if (!area) {
             return std::nullopt;
-        return placementAreaText(it, yourPocket);
+        }
+        return HintPlace{ *area, checkTarget(it->checkGame, it->check) };
+    };
+    auto remotePlace = [&](GameId game, const std::string& itemName) -> std::optional<HintPlace> {
+        const auto found = input.remoteItemAreas.find({ game, itemName });
+        if (found == input.remoteItemAreas.end()) {
+            return std::nullopt;
+        }
+        const RemotePlace& place = found->second;
+        return HintPlace{ EnglishOnly(place.text), { { "player", place.player }, { "location", place.location } } };
+    };
+    auto itemPlace = [&](const char* itemName, bool yourPocket = false) -> std::optional<HintPlace> {
+        // The pool may carry only the progressive chain that grants the concrete item a hint names.
+        const std::string progressiveName = "Progressive " + std::string(itemName);
+        auto it = findOotItem(itemName);
+        if (it == placements.end())
+            it = findOotItem(progressiveName);
+        if (it != placements.end())
+            return placementPlace(it, yourPocket);
+        if (std::optional<HintPlace> remote = remotePlace(GAME_OOT, itemName)) {
+            return remote;
+        }
+        return remotePlace(GAME_OOT, progressiveName);
+    };
+    auto withTargets = [](nlohmann::json hint, std::initializer_list<const std::optional<HintPlace>*> places) {
+        nlohmann::json targets = nlohmann::json::array();
+        for (const std::optional<HintPlace>* place : places) {
+            if (*place && !(*place)->target.is_null()) {
+                targets.push_back((*place)->target);
+            }
+        }
+        if (!targets.empty()) {
+            hint["targets"] = std::move(targets);
+        }
+        return hint;
     };
 
     auto pickUnused = [&](const std::vector<size_t>& idxs, const std::vector<std::string>& keys,
@@ -431,17 +518,17 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
 
     // The native builder picks the message by index, so a shuffled Master Sword needs all three variants in order.
     if (ganondorfHintOn) {
-        const std::optional<Tri> laArea = itemAreaText("Light Arrows", true);
-        const std::optional<Tri> msArea = itemAreaText("Master Sword", true);
+        const std::optional<HintPlace> laPlace = itemPlace("Light Arrows", true);
+        const std::optional<HintPlace> msPlace = itemPlace("Master Sword", true);
         const bool msShuffled =
             options.value("shuffleMasterSword", 0) != 0 && options.value("startingMasterSword", 0) == 0;
         // An unresolvable sword must skip the whole hint, since native reads index 1/2 whenever it is shuffled.
-        if (laArea && (!msShuffled || msArea)) {
+        if (laPlace && (!msShuffled || msPlace)) {
             auto render = [&](const char* key) {
                 Tri m = PickTemplate(tmpl(key), hintClarity, rng);
-                ReplacePlaceholder(m, 1, *laArea);
-                if (msArea)
-                    ReplacePlaceholder(m, 2, *msArea);
+                ReplacePlaceholder(m, 1, laPlace->area);
+                if (msPlace)
+                    ReplacePlaceholder(m, 2, msPlace->area);
                 return m;
             };
             nlohmann::json msgs = nlohmann::json::array();
@@ -451,8 +538,10 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
                 push(render("RHT_GANONDORF_HINT_MS_ONLY"));
                 push(render("RHT_GANONDORF_HINT_LA_AND_MS"));
             }
-            ootHints.push_back(
-                { { "checkName", kGanondorfHintKey }, { "type", "ganondorf" }, { "messages", std::move(msgs) } });
+            const std::optional<HintPlace> noSword;
+            ootHints.push_back(withTargets(
+                { { "checkName", kGanondorfHintKey }, { "type", "ganondorf" }, { "messages", std::move(msgs) } },
+                { &laPlace, msShuffled ? &msPlace : &noSword }));
         }
     }
 
@@ -490,33 +579,55 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
             if (options.value(sh.option, 0) == 0)
                 continue;
             auto it = findOotItem(sh.item);
-            std::optional<Tri> area = itemAreaText(sh.item, sh.yourPocket);
-            if (it == placements.end() && sh.mmTwin != nullptr) {
+            std::optional<HintPlace> place = itemPlace(sh.item, sh.yourPocket);
+            if (!place && sh.mmTwin != nullptr) {
                 it = std::find_if(placements.begin(), placements.end(),
                                   [&](const CwPlacedItem& p) { return p.itemGame == GAME_MM && p.item == sh.mmTwin; });
-                area = it != placements.end() ? placementAreaText(it, sh.yourPocket) : std::nullopt;
+                place = it != placements.end() ? placementPlace(it, sh.yourPocket) : remotePlace(GAME_MM, sh.mmTwin);
             }
-            if (it == placements.end() || !area)
+            if (!place) {
                 continue;
+            }
             nlohmann::json msgs = nlohmann::json::array();
             for (const char* key : sh.templates) {
                 Tri m = PickTemplate(tmpl(key), hintClarity, rng);
-                ReplacePlaceholder(m, 1, *area);
+                ReplacePlaceholder(m, 1, place->area);
                 msgs.push_back({ { "en", m.en }, { "de", m.de }, { "fr", m.fr } });
             }
-            ootHints.push_back({ { "checkName", std::string(kStaticHintPrefix) + sh.hint },
-                                 { "type", "static" },
-                                 { "messages", std::move(msgs) } });
+            ootHints.push_back(withTargets({ { "checkName", std::string(kStaticHintPrefix) + sh.hint },
+                                             { "type", "static" },
+                                             { "messages", std::move(msgs) } },
+                                           { &place }));
             // Reserved from the weighted loop so stones never re-target it.
-            usedCheckKeys.insert((it->checkGame == GAME_OOT ? "oot:" : "mm:") + it->check);
+            if (it != placements.end()) {
+                usedCheckKeys.insert((it->checkGame == GAME_OOT ? "oot:" : "mm:") + it->check);
+            }
         }
     }
 
     // Native only searches OOT's own checks, which would leave a literal "[[N]]" for a reward placed in MM.
     const bool compassInformation = options.value("mapsCompassesGiveInformation", 0) != 0;
     if (options.value("totAltarHint", 0) != 0 || compassInformation) {
+        nlohmann::json rewardTargets = nlohmann::json::array();
         auto rewardArea = [&](const char* itemName) -> Tri {
-            return itemAreaText(itemName).value_or(EnglishOnly("an unknown place"));
+            const std::optional<HintPlace> place = itemPlace(itemName);
+            if (!place) {
+                return EnglishOnly("an unknown place");
+            }
+            if (!place->target.is_null()) {
+                rewardTargets.push_back(place->target);
+            }
+            return place->area;
+        };
+        auto altarHint = [&](const char* checkName, const char* type, const Tri& message) {
+            nlohmann::json hint = { { "checkName", checkName },
+                                    { "type", type },
+                                    { "messages",
+                                      { { { "en", message.en }, { "de", message.de }, { "fr", message.fr } } } } };
+            if (!rewardTargets.empty()) {
+                hint["targets"] = std::exchange(rewardTargets, nlohmann::json::array());
+            }
+            ootHints.push_back(std::move(hint));
         };
         auto endClause = [&](const char* jsonKey) -> Tri {
             std::string key = options.value(jsonKey, "");
@@ -560,10 +671,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
                 ReplacePlaceholder(childMsg, i + 1, rewardArea(kChildRewards[i]));
         }
         childMsg += endClause("doorOfTimeTemplate");
-        ootHints.push_back(
-            { { "checkName", "__ALTAR_CHILD__" },
-              { "type", "altarChild" },
-              { "messages", { { { "en", childMsg.en }, { "de", childMsg.de }, { "fr", childMsg.fr } } } } });
+        altarHint("__ALTAR_CHILD__", "altarChild", childMsg);
 
         static const char* kAdultRewards[6] = { "Light Medallion", "Forest Medallion", "Fire Medallion",
                                                 "Water Medallion", "Spirit Medallion", "Shadow Medallion" };
@@ -578,10 +686,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
         adultMsg += withCount("soulTemplate", "soulCount");
         adultMsg += withCount("winconTemplate", "winconCount");
         adultMsg += PickTemplate(tmpl("RHT_ADULT_ALTAR_TEXT_END"), hintClarity, rng);
-        ootHints.push_back(
-            { { "checkName", "__ALTAR_ADULT__" },
-              { "type", "altarAdult" },
-              { "messages", { { { "en", adultMsg.en }, { "de", adultMsg.de }, { "fr", adultMsg.fr } } } } });
+        altarHint("__ALTAR_ADULT__", "altarAdult", adultMsg);
     }
 
     if (gossipStoneHints != 0) {
@@ -605,11 +710,13 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
                 Tri msg = PickTemplate(locIt->second.locationHint, hintClarity, rng);
                 ReplacePlaceholder(msg, 1, PickTemplate(itemHint, hintClarity, rng, MaskOrNull(itemMask)));
                 uint8_t copies = std::min<uint8_t>(preset.alwaysCopies, static_cast<uint8_t>(totalStones));
+                const std::optional<HintPlace> place = HintPlace{ msg, checkTarget(GAME_OOT, checkName) };
                 for (uint8_t copy = 0; copy < copies; ++copy) {
                     ootHints.push_back(
-                        { { "checkName", "__ALWAYS__" + checkName + std::to_string(copy) },
-                          { "type", "always" },
-                          { "messages", { { { "en", msg.en }, { "de", msg.de }, { "fr", msg.fr } } } } });
+                        withTargets({ { "checkName", "__ALWAYS__" + checkName + std::to_string(copy) },
+                                      { "type", "always" },
+                                      { "messages", { { { "en", msg.en }, { "de", msg.de }, { "fr", msg.fr } } } } },
+                                    { &place }));
                     ++producedHints;
                 }
                 totalStones -= copies;
@@ -643,6 +750,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
             Tri msg;
             bool placed = false;
             std::string usedKey;
+            std::optional<HintPlace> place;
 
             if (cat == "WotH" || cat == "Foolish") {
                 auto& pool = (cat == "WotH") ? requiredAreas : foolishAreas;
@@ -682,6 +790,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
                             msg, 1, PickTemplate(cand.itemHint, hintClarity, rng, MaskOrNull(cand.itemHintMask)));
                         ReplacePlaceholder(msg, 2, areaText(cand.areaKey));
                     }
+                    place = HintPlace{ msg, checkTarget(cand.checkGame, cand.checkName) };
                     usedCheckKeys.insert(usedKey);
                     placed = true;
                 }
@@ -701,6 +810,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
                     ReplacePlaceholder(msg, 1,
                                        PickTemplate(cand.itemHint, hintClarity, rng, MaskOrNull(cand.itemHintMask)));
                     ReplacePlaceholder(msg, 2, areaText(cand.areaKey));
+                    place = HintPlace{ msg, checkTarget(cand.checkGame, cand.checkName) };
                     usedCheckKeys.insert(usedKey);
                     placed = true;
                 }
@@ -710,9 +820,11 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
                 dist[chosen].weight = 0;
                 continue;
             }
-            ootHints.push_back({ { "checkName", "__STONE__" + std::to_string(producedHints) },
-                                 { "type", cat },
-                                 { "messages", { { { "en", msg.en }, { "de", msg.de }, { "fr", msg.fr } } } } });
+            ootHints.push_back(
+                withTargets({ { "checkName", "__STONE__" + std::to_string(producedHints) },
+                              { "type", cat },
+                              { "messages", { { { "en", msg.en }, { "de", msg.de }, { "fr", msg.fr } } } } },
+                            { &place }));
             ++producedHints;
             --totalStones;
         }
@@ -743,7 +855,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
     }
 
     // A shared item placed as OoT's copy still answers for its MM twin, which no check of MM's holds.
-    for (const CwSharedPair& twin : twins) {
+    for (const CwSharedPair& twin : input.twins) {
         const auto holdsTwin = [&](const CwPlacedItem& p) { return p.itemGame == GAME_MM && p.item == twin.mmName; };
         const auto placed = findOotItem(twin.ootName);
         if (placed == placements.end() || std::any_of(placements.begin(), placements.end(), holdsTwin)) {
@@ -756,7 +868,7 @@ inline nlohmann::json Generate(uint32_t masterSeed, const std::string& sohDumpJs
 
     nlohmann::json ootItemAreas = nlohmann::json::object();
     for (auto& p : placements) {
-        if (p.itemGame != GAME_OOT || ootItemAreas.contains(p.item))
+        if (p.itemGame != GAME_OOT || ootItemAreas.contains(p.item) || Archipelago::IsForeignKey(p.item))
             continue;
         std::string area;
         if (p.checkGame == GAME_OOT) {

@@ -17,8 +17,8 @@ namespace ComboRando {
 
 // A folded pair rides with its host and a bottle pair with Shared Bottles, so neither gets a row of its own.
 inline bool IsSharePairRow(const std::string& key, const nlohmann::json& modPairs) {
-    const bool isBottlePair = std::find(std::begin(kBottlePairKeys), std::end(kBottlePairKeys), key) !=
-                              std::end(kBottlePairKeys);
+    const bool isBottlePair =
+        std::find(std::begin(kBottlePairKeys), std::end(kBottlePairKeys), key) != std::end(kBottlePairKeys);
     if (isBottlePair) {
         return false;
     }
@@ -160,8 +160,7 @@ class ShareChoices {
         if (!json.is_object()) {
             return;
         }
-        const uint64_t unsharedFamilies =
-            SharedMaskFromKeys(json.value("unsharedFamilies", nlohmann::json::array()));
+        const uint64_t unsharedFamilies = SharedMaskFromKeys(json.value("unsharedFamilies", nlohmann::json::array()));
         for (int family = 0; family < SF_COUNT; family++) {
             mFamilies[family] = (unsharedFamilies & (uint64_t{ 1 } << family)) == 0;
         }

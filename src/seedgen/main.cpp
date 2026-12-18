@@ -664,8 +664,8 @@ int SettingInt(const nlohmann::json& settings, const char* key, int fallback) {
 ComboRando::CwGoal OwnSoloGoal(const Options& options) {
     const int game = options.soloGame == "mm" ? Mm : Oot;
     const nlohmann::json dump = nlohmann::json::parse(RequestGame(game, "DumpSettings"), nullptr, false);
-    const nlohmann::json settings = dump.is_object() ? dump.value("settings", nlohmann::json::object())
-                                                     : nlohmann::json::object();
+    const nlohmann::json settings =
+        dump.is_object() ? dump.value("settings", nlohmann::json::object()) : nlohmann::json::object();
     if (game == Oot) {
         const int total = SettingInt(settings, kOotHuntTotalKey, 0);
         if (total > 0 && SettingInt(settings, kOotWinconKey, 0) == kOotWinconTriforcePieces) {
@@ -750,10 +750,9 @@ bool LayOutCrossEntrances(Fill& fill, const Options& options) {
     }
     sCrossDungeons.testChain = options.testChain;
     try {
-        fill.crossDungeonSeed =
-            ComboRando::CrossDungeon::GenerateValidatedSeed(sCrossDungeons, enabled, fill.masterSeed, fill.ootDump,
-                                                            fill.mmDump, fill.ootOracle, fill.mmOracle, fill.mmStart,
-                                                            options.goal);
+        fill.crossDungeonSeed = ComboRando::CrossDungeon::GenerateValidatedSeed(
+            sCrossDungeons, enabled, fill.masterSeed, fill.ootDump, fill.mmDump, fill.ootOracle, fill.mmOracle,
+            fill.mmStart, options.goal);
         if (!options.passages.empty()) {
             if (!fill.crossDungeonSeed.is_object()) {
                 fill.crossDungeonSeed = { { "enabled", false } };
@@ -884,18 +883,18 @@ Fill FillOnce(uint32_t masterSeed, const Options& options, bool mmStart, const n
     EnterStage(GenerationStage::Placing);
     fill.result = ComboRando::CrossWorldCombinedFill(
         fill.ootDump, fill.mmDump, masterSeed, fill.ootOracle, fill.mmOracle, ProgressCounters(), forcedOot, ootAccess,
-        goal,
-        mmStart ? ComboRando::GAME_MM : ComboRando::GAME_OOT, ComboRando::EncodeUnsharedSpec(options.unsharedPairs),
-        options.sharedMask, options.poolOnly, options.plentifulModItems, options.rules);
-    // Archipelago replaces the fill's placements, so hints read from them would lie.
-    const bool hasHints = !options.poolOnly && options.archipelagoFolder.empty();
-    if (fill.result.success) {
-        if (hasHints) {
-            fill.ootHintDump = RequestGame(Oot, "DumpHintData");
-        }
-        WriteDumps(fill, options.dumpDirectory);
+        goal, mmStart ? ComboRando::GAME_MM : ComboRando::GAME_OOT,
+        ComboRando::EncodeUnsharedSpec(options.unsharedPairs), options.sharedMask, options.poolOnly,
+        options.plentifulModItems, options.rules);
+    if (!fill.result.success) {
+        return fill;
     }
-    if (fill.result.success && hasHints) {
+    if (!options.poolOnly) {
+        fill.ootHintDump = RequestGame(Oot, "DumpHintData");
+    }
+    WriteDumps(fill, options.dumpDirectory);
+    // Archipelago replaces the fill's placements, so its requiredness would lie.
+    if (!options.poolOnly && options.archipelagoFolder.empty()) {
         EnterStage(GenerationStage::Hints);
         fill.requiredness = FindRequiredItems(fill, options, ootAccess == ComboRando::OotAccess::NO_LOGIC);
     }
@@ -916,6 +915,7 @@ nlohmann::json GoalJson(const ComboRando::CwGoal& goal) {
 struct SpoilerParts {
     nlohmann::json fillSpoiler;
     std::string dumps[GameCount];
+    std::string ootHintDump;
     nlohmann::json settings[GameCount];
     uint32_t seed = 0;
     uint32_t masterSeed = 0;
@@ -930,6 +930,7 @@ struct SpoilerParts {
 nlohmann::json PartsToJson(const SpoilerParts& parts) {
     return { { "fillSpoiler", parts.fillSpoiler },
              { "dumps", { parts.dumps[Oot], parts.dumps[Mm] } },
+             { "ootHintDump", parts.ootHintDump },
              { "settings", { parts.settings[Oot], parts.settings[Mm] } },
              { "seed", parts.seed },
              { "masterSeed", parts.masterSeed },
@@ -948,6 +949,7 @@ SpoilerParts PartsFromJson(const nlohmann::json& json) {
         parts.dumps[game] = json.at("dumps").at(game).get<std::string>();
         parts.settings[game] = json.at("settings").at(game);
     }
+    parts.ootHintDump = json.value("ootHintDump", std::string{});
     parts.seed = json.at("seed").get<uint32_t>();
     parts.masterSeed = json.at("masterSeed").get<uint32_t>();
     parts.mmStart = json.at("mmStart").get<bool>();
@@ -980,8 +982,8 @@ nlohmann::json ComposeSpoiler(const SpoilerParts& parts, const HintsFromForeign&
     const auto labels = ItemLabels(parts.dumps[Oot], parts.dumps[Mm]);
     for (auto& entry : foreign) {
         const std::string game = entry.value("itemGame", std::string{});
-        for (const auto& [nameField, labelField] : { std::pair{ "itemName", "label" },
-                                                     std::pair{ "fakeItemName", "fakeLabel" } }) {
+        for (const auto& [nameField, labelField] :
+             { std::pair{ "itemName", "label" }, std::pair{ "fakeItemName", "fakeLabel" } }) {
             const auto label = labels.find({ game, entry.value(nameField, std::string{}) });
             if (label != labels.end()) {
                 entry[labelField] = label->second;
@@ -1035,6 +1037,7 @@ SpoilerParts PartsOf(const Fill& fill, const Options& options) {
     parts.fillSpoiler = nlohmann::json::parse(fill.result.spoilerJson);
     parts.dumps[Oot] = fill.ootDump;
     parts.dumps[Mm] = fill.mmDump;
+    parts.ootHintDump = fill.ootHintDump;
     for (int game = 0; game < GameCount; game++) {
         parts.settings[game] = DumpGameSettings(game, options);
     }
@@ -1050,24 +1053,46 @@ SpoilerParts PartsOf(const Fill& fill, const Options& options) {
 }
 
 // Mod pairs and the families the seed shares, as the OoT and MM names of one item.
-std::vector<ComboRando::CwSharedPair> ListSharedTwins(const Fill& fill, const Options& options) {
+std::vector<ComboRando::CwSharedPair> ListSharedTwins(const SpoilerParts& parts, uint64_t sharedMask) {
     std::vector<ComboRando::CwSharedPair> twins = ComboRando::ResolveSharedPairs(
-        ComboRando::EncodeUnsharedSpec(options.unsharedPairs), fill.mmDump, fill.ootDump);
+        ComboRando::EncodeUnsharedSpec(parts.unsharedPairs), parts.dumps[Mm], parts.dumps[Oot]);
     for (int family = 0; family < ComboRando::SF_COUNT; family++) {
         const ComboRando::SharedFamilyDef& def = ComboRando::SharedFamilyByIndex(family);
-        if (def.mmHasItem && (options.sharedMask & (uint64_t{ 1 } << family)) != 0) {
+        if (def.mmHasItem && (sharedMask & (uint64_t{ 1 } << family)) != 0) {
             twins.push_back({ def.ootName, def.mmName, "" });
         }
     }
     return twins;
 }
 
+ComboRando::HintInput HintInputOf(const SpoilerParts& parts, const nlohmann::json& foreign, uint64_t sharedMask) {
+    return { .masterSeed = parts.masterSeed,
+             .ootDump = parts.dumps[Oot],
+             .ootHintDump = parts.ootHintDump,
+             .mmDump = parts.dumps[Mm],
+             .foreign = foreign,
+             .spoiler = parts.fillSpoiler.dump(),
+             .twins = ListSharedTwins(parts, sharedMask) };
+}
+
 nlohmann::json BuildSpoiler(const Fill& fill, const Options& options) {
-    return ComposeSpoiler(PartsOf(fill, options), [&](const nlohmann::json& foreign) {
-        return ComboRando::Generate(fill.masterSeed, fill.ootDump, fill.ootHintDump, fill.mmDump, foreign,
-                                    fill.result.spoilerJson, fill.requiredness,
-                                    ListSharedTwins(fill, options));
+    const SpoilerParts parts = PartsOf(fill, options);
+    return ComposeSpoiler(parts, [&](const nlohmann::json& foreign) {
+        ComboRando::HintInput input = HintInputOf(parts, foreign, options.sharedMask);
+        input.requiredness = fill.requiredness;
+        return ComboRando::Generate(input);
     });
+}
+
+// Requiredness is left empty: which items finish a multiworld is beyond what one slot knows.
+nlohmann::json ComposeArchipelagoHints(const SpoilerParts& parts, const nlohmann::json& foreign,
+                                       const ArchipelagoMultiworld& multiworld) {
+    const uint64_t sharedMask =
+        ComboRando::SharedMaskFromKeys(parts.fillSpoiler.value("sharedItems", nlohmann::json::array()));
+    ComboRando::HintInput input = HintInputOf(parts, foreign, sharedMask);
+    input.remoteItemAreas = multiworld.remoteItemAreas;
+    input.foreignItems = multiworld.foreignItems;
+    return ComboRando::Generate(input);
 }
 
 nlohmann::json PlaythroughPlacements(const nlohmann::json& spoiler, const std::string dumps[GameCount]) {
@@ -1445,11 +1470,10 @@ int CheckSeedFile(const Options& options) {
     const ComboRando::SeedShareCheck::Expected expected = {
         .sharedMask = options.sharedMask,
         .unsharedPairs = { options.unsharedPairs.begin(), options.unsharedPairs.end() },
-        .baselinePairs = baseline.is_object() ? baseline.value("pairs", nlohmann::json::array())
-                                              : nlohmann::json::array(),
+        .baselinePairs =
+            baseline.is_object() ? baseline.value("pairs", nlohmann::json::array()) : nlohmann::json::array(),
     };
-    const auto report =
-        ComboRando::SeedShareCheck::CheckSeed(seed, ReadJsonFile(options.checkReferencePath), expected);
+    const auto report = ComboRando::SeedShareCheck::CheckSeed(seed, ReadJsonFile(options.checkReferencePath), expected);
     const nlohmann::json result = { { "passed", report.failures.empty() },
                                     { "failures", report.failures },
                                     { "summary", report.summary } };
@@ -1476,10 +1500,9 @@ int PrintShareArguments(const Options& options) {
     const nlohmann::json pairs =
         pairsFile.is_object() ? pairsFile.value("pairs", nlohmann::json::array()) : nlohmann::json::array();
     choices.LearnPairRows(ComboRando::ListSharePairRows(pairs));
-    std::cout << nlohmann::json{ { "shared", JoinCommaList(choices.SharedOptionKeys()) },
-                                 { "unshared", JoinCommaList(choices.UnsharedPairs()) } }
-                     .dump()
-              << "\n";
+    std::cout << nlohmann::json{
+        { "shared", JoinCommaList(choices.SharedOptionKeys()) }, { "unshared", JoinCommaList(choices.UnsharedPairs()) }
+    }.dump() << "\n";
     return 0;
 }
 
@@ -1540,8 +1563,8 @@ int ExportArchipelago(const Fill& fill, const Options& options) {
         std::cerr << "[fleet-seedgen] " << error << "\n";
         return 1;
     }
-    std::cout << "[fleet-seedgen] Archipelago export " << exportId << " PASS: "
-              << result.seedData.at("locations").size() << " locations in " << folder.string() << "\n";
+    std::cout << "[fleet-seedgen] Archipelago export " << exportId
+              << " PASS: " << result.seedData.at("locations").size() << " locations in " << folder.string() << "\n";
     return 0;
 }
 
@@ -1566,15 +1589,16 @@ int CheckArchipelagoConnect(const Options& options) {
 int GenerateSeed(int argc, char* argv[]) {
     Options options;
     if (!ParseOptions(argc, argv, options)) {
-        std::cerr << "usage: fleet-seedgen --oot <Ship folder> --mm <2Ship folder> [--seed N] [--out spoiler.json]\n"
-                     "                     [--settings spoiler.json] [--triforce required[:total]]\n"
-                     "                     [--start oot|mm|random] [--shared all|bows,wallets,...]\n"
-                     "                     [--unshared modItemKey,...]\n"
-                     "                     [--cross dungeons,expanded,interiors,shops,doorInteriors,grottos]\n"
-                     "                     [--dumps <folder>]\n"
-                     "       fleet-seedgen --oot <Ship folder> --mm <2Ship folder> --playthrough spoiler.json\n"
-                     "       fleet-seedgen --check-seed seed.json [--check-reference unshared.json]\n"
-                     "                     [--check-baseline pairs.json] [--shared ...] [--unshared ...] [--out report]\n";
+        std::cerr
+            << "usage: fleet-seedgen --oot <Ship folder> --mm <2Ship folder> [--seed N] [--out spoiler.json]\n"
+               "                     [--settings spoiler.json] [--triforce required[:total]]\n"
+               "                     [--start oot|mm|random] [--shared all|bows,wallets,...]\n"
+               "                     [--unshared modItemKey,...]\n"
+               "                     [--cross dungeons,expanded,interiors,shops,doorInteriors,grottos]\n"
+               "                     [--dumps <folder>]\n"
+               "       fleet-seedgen --oot <Ship folder> --mm <2Ship folder> --playthrough spoiler.json\n"
+               "       fleet-seedgen --check-seed seed.json [--check-reference unshared.json]\n"
+               "                     [--check-baseline pairs.json] [--shared ...] [--unshared ...] [--out report]\n";
         return 2;
     }
     if (!options.checkSeedPath.empty()) {
@@ -1653,13 +1677,17 @@ int GenerateSeed(int argc, char* argv[]) {
 } // namespace
 
 nlohmann::json FleetSeedgen_ComposeArchipelagoSeed(const std::filesystem::path& exportFolder,
-                                                   const std::vector<ComboRando::Archipelago::ScoutedItem>& scouted,
-                                                   int ownSlot, const std::map<int64_t, std::string>& ownItemNames) {
+                                                   const ArchipelagoMultiworld& multiworld) {
     SpoilerParts parts = PartsFromJson(ReadJsonFile((exportFolder / kArchipelagoPartsFile).string()));
     const nlohmann::json map = ReadJsonFile((exportFolder / kArchipelagoMapFile).string());
-    parts.fillSpoiler = ComboRando::Archipelago::ApplyMultiworld(parts.fillSpoiler, map, scouted, ownSlot,
-                                                                 ownItemNames, parts.dumps[Mm]);
-    nlohmann::json seed = ComposeSpoiler(parts, nullptr);
+    parts.fillSpoiler = ComboRando::Archipelago::ApplyMultiworld(
+        parts.fillSpoiler, map, multiworld.scouted, multiworld.ownSlot, multiworld.ownItemNames, parts.dumps[Mm]);
+    HintsFromForeign hints;
+    // An export made before hint dumps were kept composes no hints, as before.
+    if (!parts.ootHintDump.empty()) {
+        hints = [&](const nlohmann::json& foreign) { return ComposeArchipelagoHints(parts, foreign, multiworld); };
+    }
+    nlohmann::json seed = ComposeSpoiler(parts, hints);
     seed["archipelago"] = { { "exportId", map.at("exportId") }, { "mode", map.at("mode") } };
     return seed;
 }

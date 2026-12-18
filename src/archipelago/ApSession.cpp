@@ -21,6 +21,7 @@ constexpr double kRetrySeconds = 5.0;
 constexpr size_t kMessageLimit = 50;
 constexpr const char* kOotPrefix = "OoT: ";
 constexpr const char* kMmPrefix = "MM: ";
+constexpr int kProgressionFlag = 0b001;
 
 double Now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -180,7 +181,9 @@ void ApSession::HandleConnected(const nlohmann::json& command, ComboSession* ses
         }
         return;
     }
-    LoadExport(command.at("slot_data").at("exportId").get<std::string>());
+    const nlohmann::json& slotData = command.at("slot_data");
+    mItemLocations = slotData.value("item_locations", nlohmann::json::object());
+    LoadExport(slotData.at("exportId").get<std::string>());
     if (mStage == Stage::Failed) {
         return;
     }
@@ -232,15 +235,15 @@ void ApSession::ComposeSeed(const nlohmann::json& scouted) {
             continue;
         }
         ComboRando::Archipelago::ScoutedItem item = { name->second, network.at("item").get<int64_t>(),
-                                                      network.at("player").get<int>(),
-                                                      network.value("flags", 0) };
+                                                      network.at("player").get<int>(), network.value("flags", 0) };
         if (item.player != mSlot) {
             const std::string key = ComboRando::Archipelago::ForeignKey(item.player, item.item);
             const std::string& game = mLocationGames.at(name->second);
             if (registered.insert({ game, key }).second) {
                 const auto& keep = [this](std::string text) { return mStrings.emplace_back(std::move(text)).c_str(); };
-                mItems[game].push_back({ keep(key), keep(ItemName(item.player, item.item)), keep(PlayerName(item.player)),
-                                         keep(GameOf(item.player)), static_cast<uint32_t>(item.flags) });
+                mItems[game].push_back({ keep(key), keep(ItemName(item.player, item.item)),
+                                         keep(PlayerName(item.player)), keep(GameOf(item.player)),
+                                         static_cast<uint32_t>(item.flags) });
             }
         }
         placed.push_back(std::move(item));
@@ -250,7 +253,14 @@ void ApSession::ComposeSeed(const nlohmann::json& scouted) {
              std::to_string(mOwnLocationNames.size()) + " locations; generate it again from this export");
         return;
     }
-    const nlohmann::json seed = FleetSeedgen_ComposeArchipelagoSeed(mExportFolder, placed, mSlot, mOwnItemNames);
+    const ComboRando::ForeignItemNames foreignItems = ListForeignItems(placed);
+    const ArchipelagoMultiworld multiworld = { .scouted = std::move(placed),
+                                               .ownSlot = mSlot,
+                                               .ownItemNames = mOwnItemNames,
+                                               .remoteItemAreas = ListRemoteItemAreas(),
+                                               .foreignItems = foreignItems };
+    const nlohmann::json seed = FleetSeedgen_ComposeArchipelagoSeed(mExportFolder, multiworld);
+    KeepHintTargets(seed);
     const std::string name = FileSafe(mSeedName) + "_" + FileSafe(mInfo.slot);
     mSessionDirectory = mFolder / "sessions" / name;
     mSeedPath = mFolder / "sessions" / (name + ".json");
@@ -259,6 +269,79 @@ void ApSession::ComposeSeed(const nlohmann::json& scouted) {
     mHasComposed = true;
     mStage = Stage::Ready;
     mStatus = "Connected to " + mInfo.server;
+}
+
+// An apworld older than item_locations sends none, and its hints name no other world.
+ComboRando::RemoteItemAreas ApSession::ListRemoteItemAreas() const {
+    ComboRando::RemoteItemAreas areas;
+    for (const auto& [name, places] : mItemLocations.items()) {
+        const auto [game, item] = SplitItemName(name);
+        if (game.empty() || places.empty()) {
+            continue;
+        }
+        const int player = places.at(0).at(0).get<int>();
+        const int64_t location = places.at(0).at(1).get<int64_t>();
+        const ComboRando::GameId gameId = game == "oot" ? ComboRando::GAME_OOT : ComboRando::GAME_MM;
+        areas[{ gameId, item }] = { PlayerName(player) + "'s " + LocationName(player, location), player, location };
+    }
+    return areas;
+}
+
+ComboRando::ForeignItemNames
+ApSession::ListForeignItems(const std::vector<ComboRando::Archipelago::ScoutedItem>& placed) const {
+    ComboRando::ForeignItemNames names;
+    for (const ComboRando::Archipelago::ScoutedItem& item : placed) {
+        if (item.player == mSlot) {
+            continue;
+        }
+        names[ComboRando::Archipelago::ForeignKey(item.player, item.item)] = {
+            PlayerName(item.player) + "'s " + ItemName(item.player, item.item), (item.flags & kProgressionFlag) != 0
+        };
+    }
+    return names;
+}
+
+void ApSession::KeepHintTargets(const nlohmann::json& seed) {
+    mHintTargets.clear();
+    mRevealedHints.clear();
+    const nlohmann::json hints = seed.value("hints", nlohmann::json());
+    if (!hints.is_object()) {
+        return;
+    }
+    for (const auto& [game, list] : hints.items()) {
+        if (!list.is_array()) {
+            continue;
+        }
+        for (const nlohmann::json& hint : list) {
+            if (hint.contains("targets")) {
+                mHintTargets[game + ":" + hint.value("checkName", std::string{})] = hint.at("targets");
+            }
+        }
+    }
+}
+
+// Sent once per hint and session: the server announces every new hint to the room.
+void ApSession::RevealHint(const std::string& game, const std::string& hintKey) {
+    const std::string key = game + ":" + hintKey;
+    const auto targets = mHintTargets.find(key);
+    if (mStage != Stage::Ready || targets == mHintTargets.end() || !mRevealedHints.insert(key).second) {
+        return;
+    }
+    std::map<int, nlohmann::json> locationsByPlayer;
+    for (const nlohmann::json& target : targets->second) {
+        if (target.contains("player")) {
+            locationsByPlayer[target.at("player").get<int>()].push_back(target.at("location"));
+            continue;
+        }
+        const auto own =
+            mLocationIds.find(target.value("game", std::string{}) + ":" + target.value("check", std::string{}));
+        if (own != mLocationIds.end()) {
+            locationsByPlayer[mSlot].push_back(own->second);
+        }
+    }
+    for (const auto& [player, locations] : locationsByPlayer) {
+        mClient.Send({ { "cmd", "CreateHints" }, { "locations", locations }, { "player", player } });
+    }
 }
 
 void ApSession::HandleReceivedItems(const nlohmann::json& command, ComboSession* session) {

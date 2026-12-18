@@ -69,9 +69,9 @@ template <typename Oracle, typename Query> class JointSearch {
     const GameSearch& Search(int game, const std::vector<std::string>& owned, bool world) {
         const Oracle& oracle = *oracles[game];
         GameSearch& last = searches[game];
-        std::string access =
-            nlohmann::json{ { "overworld", world }, { "arrivals", roots[game] }, { "logicalClears", logicalClears } }
-                .dump();
+        std::string access = nlohmann::json{
+            { "overworld", world }, { "arrivals", roots[game] }, { "logicalClears", logicalClears }
+        }.dump();
         if (last.isValid && last.access == access && last.owned == owned) {
             return last;
         }

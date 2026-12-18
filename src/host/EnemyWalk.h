@@ -82,14 +82,14 @@ class EnemyWalk {
     };
 
     EnemyWalk(Settings settings, const std::filesystem::path& logPath, Host host)
-        : mSettings(std::move(settings)), mLogPath(logPath), mImages(ImagesOf(logPath)),
-          mLog(logPath, std::ios::app), mHost(std::move(host)) {
+        : mSettings(std::move(settings)), mLogPath(logPath), mImages(ImagesOf(logPath)), mLog(logPath, std::ios::app),
+          mHost(std::move(host)) {
         const std::filesystem::path spawns =
             mSettings.spawns.empty() ? FindSpawnTable(mHost.gameDirectory, mHost.game) : mSettings.spawns;
         LoadSpawnTable(spawns);
-        LoadNativeCandidates(mSettings.candidates.empty() ? spawns.parent_path() /
-                                                                ("EnemyCandidates-" + mHost.game + ".json")
-                                                          : mSettings.candidates);
+        LoadNativeCandidates(mSettings.candidates.empty()
+                                 ? spawns.parent_path() / ("EnemyCandidates-" + mHost.game + ".json")
+                                 : mSettings.candidates);
         std::filesystem::create_directories(mImages);
         ForceSettings();
         mHost.settings->SetString(kRequest, "");
@@ -352,8 +352,7 @@ class EnemyWalk {
             const int roomFlags = row.value("roomFlags", 0);
             // The walker boots vanilla dungeons: MQ rows keep their index but are never visited.
             const bool isMasterQuest = (roomFlags & kRowMq) != 0;
-            const bool isLocation =
-                !isMasterQuest && IsLocationRow(row) && !IsUnsafeLinkSpot(mHost.game, scene, room);
+            const bool isLocation = !isMasterQuest && IsLocationRow(row) && !IsUnsafeLinkSpot(mHost.game, scene, room);
             mRows.push_back({ mRows.size(), scene, room, row.value("actorId", -1), row.value("params", 0),
                               row.value("posX", 0.0f), row.value("posY", 0.0f), row.value("posZ", 0.0f),
                               row.value("rotY", 0), roomFlags, row.value("entrance", mScenes[scene].entrance),
@@ -936,10 +935,10 @@ class EnemyWalk {
         request.erase("testing");
         request["state"] = "crash";
         request["exitCode"] = exit.code;
-        request["reason"] = exit.isHung ? "hung: no progress for " + std::to_string(kHangSeconds) + " s"
-                                        : "process exited";
-        std::ofstream(log, std::ios::app) << request.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
-                                          << std::endl;
+        request["reason"] =
+            exit.isHung ? "hung: no progress for " + std::to_string(kHangSeconds) + " s" : "process exited";
+        std::ofstream(log, std::ios::app)
+            << request.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << std::endl;
         std::cout << "[fleet] enemy walk crash on " << request.value("key", "") << " in scene "
                   << request.value("scene", -1) << " (exit " << exit.code << "); relaunching" << std::endl;
     }

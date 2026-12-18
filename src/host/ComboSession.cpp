@@ -154,9 +154,9 @@ using ForeignIndex = std::map<std::pair<std::string, std::string>, const nlohman
 ForeignIndex IndexForeignByCheck(const nlohmann::json& seed) {
     ForeignIndex index;
     for (const auto& foreign : seed.at("foreign")) {
-        index.emplace(std::make_pair(foreign.at("checkGame").get<std::string>(),
-                                     foreign.at("checkName").get<std::string>()),
-                      &foreign);
+        index.emplace(
+            std::make_pair(foreign.at("checkGame").get<std::string>(), foreign.at("checkName").get<std::string>()),
+            &foreign);
     }
     return index;
 }

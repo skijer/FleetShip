@@ -505,6 +505,12 @@ const FleetArchipelagoItem* ArchipelagoItems(const char* game, uint32_t* count) 
     return sArchipelago && game != nullptr ? sArchipelago->Items(game, count) : nullptr;
 }
 
+void RevealArchipelagoHint(const char* game, const char* hintKey) {
+    if (sArchipelago && game != nullptr && hintKey != nullptr) {
+        sArchipelago->RevealHint(game, hintKey);
+    }
+}
+
 void PumpArchipelago() {
     if (!sArchipelago) {
         return;
@@ -996,7 +1002,8 @@ std::shared_ptr<Ship::ResourceManager> ScopedResources() {
     return Ship::Context::GetRawInstance()->GetResourceManager();
 }
 
-nlohmann::json DescribeIconImage(const std::string& game, const std::string& path, const std::filesystem::path& folder) {
+nlohmann::json DescribeIconImage(const std::string& game, const std::string& path,
+                                 const std::filesystem::path& folder) {
     if (path.empty()) {
         return { { "problem", "no icon resource" } };
     }
@@ -1011,7 +1018,8 @@ nlohmann::json DescribeIconImage(const std::string& game, const std::string& pat
     }
     const std::string file = "icons/" + game + "/" + AssetCatalogue::FileNameOf(path) + ".png";
     AssetCatalogue::WritePng(folder / file, *image);
-    const uint64_t pixels = AssetCatalogue::MixBytes(AssetCatalogue::kFnvOffset, image->rgba.data(), image->rgba.size());
+    const uint64_t pixels =
+        AssetCatalogue::MixBytes(AssetCatalogue::kFnvOffset, image->rgba.data(), image->rgba.size());
     return { { "file", file },
              { "width", image->width },
              { "height", image->height },
@@ -1038,8 +1046,8 @@ nlohmann::json DescribeDisplayList(const std::string& game, const std::string& i
     AssetCatalogue::DlWalker walker(ScopedResources());
     using Command = AssetCatalogue::Command;
     walker.Walk(reinterpret_cast<const Command*>(opa.data()), static_cast<const Command*>(request.opaHead));
-    const auto summary = walker.Walk(reinterpret_cast<const Command*>(xlu.data()),
-                                     static_cast<const Command*>(request.xluHead));
+    const auto summary =
+        walker.Walk(reinterpret_cast<const Command*>(xlu.data()), static_cast<const Command*>(request.xluHead));
     return { { "drawn", summary.commands > 0 },
              { "fingerprint", AssetCatalogue::HexOf(summary.fingerprint) },
              { "commands", summary.commands },
@@ -1183,8 +1191,9 @@ std::unique_ptr<ItemReview> CreateItemReview() {
         ItemReview::Host{ .request = RequestTest,
                           .travel = TravelTo,
                           .readChoice = ReadReviewChoice,
-                          .prompt = [](const std::string& game, const std::string& item,
-                                       const std::string& text) { sFleetGui->SetReviewPrompt(game, item, text); } });
+                          .prompt = [](const std::string& game, const std::string& item, const std::string& text) {
+                              sFleetGui->SetReviewPrompt(game, item, text);
+                          } });
 }
 
 // Turbo needs vsync off and photos need the low-resolution framebuffer; both go back when the walk ends.
@@ -1228,9 +1237,9 @@ std::filesystem::path CreateTestLog(const std::string& name) {
 std::unique_ptr<ItemRain> CreateItemRain() {
     return std::make_unique<ItemRain>(
         sItemRainGames, sItemRainWaves, sItemRainSaveBudgetMs, CreateTestLog("fleet-item-rain.jsonl"),
-        ItemRain::Host{ .request = RequestTest,
-                        .travel = TravelTo,
-                        .slowestReportMilliseconds = [] { return sSession.SlowestReportMilliseconds(); } });
+        ItemRain::Host{ .request = RequestTest, .travel = TravelTo, .slowestReportMilliseconds = [] {
+                           return sSession.SlowestReportMilliseconds();
+                       } });
 }
 
 std::unique_ptr<ShareWalk> CreateShareWalk() {
@@ -1293,10 +1302,9 @@ std::unique_ptr<TransitionWalk> CreateTransitionWalk() {
     }
     const auto session = nlohmann::json::parse(sSession.Description());
     const nlohmann::json cross = session.at("seed").value("crossDungeonEntrances", nlohmann::json{});
-    return std::make_unique<TransitionWalk>(cross, sTransitionWalkOnly, CreateTestLog("fleet-transition-walk.jsonl"),
-                                            TransitionWalk::Host{ .request = RequestTest,
-                                                                  .travel = TravelTo,
-                                                                  .capture = FrameCapture::Save });
+    return std::make_unique<TransitionWalk>(
+        cross, sTransitionWalkOnly, CreateTestLog("fleet-transition-walk.jsonl"),
+        TransitionWalk::Host{ .request = RequestTest, .travel = TravelTo, .capture = FrameCapture::Save });
 }
 
 // Captures need the low-resolution framebuffer; the walk puts both forced settings back when it ends.
@@ -1986,6 +1994,9 @@ void* HostFunction(const char* name) {
     if (service == "ArchipelagoItems") {
         return reinterpret_cast<void*>(ArchipelagoItems);
     }
+    if (service == "RevealArchipelagoHint") {
+        return reinterpret_cast<void*>(RevealArchipelagoHint);
+    }
     return nullptr;
 }
 
@@ -2081,8 +2092,8 @@ bool ParseOptions(int argc, char* argv[], Options& options) {
         } else if (flag == "--song-walk" && (value == "0" || value == "1")) {
             options.songWalk = value == "1";
         } else if (flag == "--item-rain" && (value == "oot" || value == "mm" || value == "both")) {
-            options.itemRainGames = value == "both" ? std::vector<std::string>{ "mm", "oot" }
-                                                    : std::vector<std::string>{ value };
+            options.itemRainGames =
+                value == "both" ? std::vector<std::string>{ "mm", "oot" } : std::vector<std::string>{ value };
         } else if (flag == "--item-rain-waves" && std::atoi(value.c_str()) > 0) {
             options.itemRainWaves = std::atoi(value.c_str());
         } else if (flag == "--share-walk" && (value == "oot" || value == "mm")) {

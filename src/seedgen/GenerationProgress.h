@@ -24,18 +24,20 @@ struct GenerationStageBand {
 };
 
 // Bands follow the timed test seeds: on a fully crossed seed the hint pare-down takes ~75 % and the fill ~18 %.
-inline constexpr std::array<GenerationStageBand, static_cast<size_t>(GenerationStage::Count)> kGenerationStageBands = { {
-    { "Starting both games", "Loading Ocarina of Time, Majora's Mask and every installed mod.", 0.00f, 0.03f },
-    { "Preparing the worlds", "Reading every check, item and option of both games for this seed.", 0.03f, 0.05f },
-    { "Connecting entrances",
-      "Shuffling dungeons, bosses and interiors across both games until both logics accept the layout.", 0.05f,
-      0.10f },
-    { "Placing items", "Placing progression items where both games' logic can reach them.", 0.10f, 0.28f },
-    { "Finding required items",
-      "Replaying the seed without each progression item to learn which ones are required, for the hints.", 0.28f,
-      0.98f },
-    { "Saving the seed", "Writing the spoiler log and the seed file.", 0.98f, 1.00f },
-} };
+inline constexpr std::array<GenerationStageBand, static_cast<size_t>(GenerationStage::Count)> kGenerationStageBands = {
+    {
+        { "Starting both games", "Loading Ocarina of Time, Majora's Mask and every installed mod.", 0.00f, 0.03f },
+        { "Preparing the worlds", "Reading every check, item and option of both games for this seed.", 0.03f, 0.05f },
+        { "Connecting entrances",
+          "Shuffling dungeons, bosses and interiors across both games until both logics accept the layout.", 0.05f,
+          0.10f },
+        { "Placing items", "Placing progression items where both games' logic can reach them.", 0.10f, 0.28f },
+        { "Finding required items",
+          "Replaying the seed without each progression item to learn which ones are required, for the hints.", 0.28f,
+          0.98f },
+        { "Saving the seed", "Writing the spoiler log and the seed file.", 0.98f, 1.00f },
+    }
+};
 
 class GenerationProgress {
   public:

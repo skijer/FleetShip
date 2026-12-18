@@ -51,6 +51,10 @@ inline std::string ForeignKey(int player, int64_t item) {
     return std::string(kForeignKeyPrefix) + std::to_string(player) + ":" + std::to_string(item);
 }
 
+inline bool IsForeignKey(const std::string& item) {
+    return item.starts_with(kForeignKeyPrefix);
+}
+
 struct ItemFacts {
     bool advancement = false;
     bool major = false;
@@ -359,8 +363,8 @@ class Reacher {
             const auto oracleStart = std::chrono::steady_clock::now();
             mOracleCalls++;
             const MmOverworld overworld = ResolveMmOverworld(mIsMmOpenFromStart, mEntryItems, mmSeen);
-            const auto joint = CrossDungeon::QueryJoint(mInput.ootOracle, mInput.mmOracle, ootSeen, mmSeen,
-                                                        overworld, QueryReachable);
+            const auto joint =
+                CrossDungeon::QueryJoint(mInput.ootOracle, mInput.mmOracle, ootSeen, mmSeen, overworld, QueryReachable);
             AddOracleTime(oracleStart);
             reach.oot = ToCheckSet(GAME_OOT, joint.oot);
             reach.mm = ToCheckSet(GAME_MM, joint.mm);

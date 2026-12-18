@@ -64,7 +64,6 @@ class FleetSaveMenu : public Ship::GuiWindow {
     void DrawDungeonItemRows();
     void DrawKeyRingCount();
     void DrawCrossEntranceRows();
-    void DrawBossEntranceRow();
     void DrawStartingEquipment();
     void DrawItemPoolPage();
     void DrawPlandomizerPage();
@@ -106,6 +105,7 @@ class FleetSaveMenu : public Ship::GuiWindow {
     void DrawStartingGame(const ImVec4& theme);
     void DrawGoal(const ImVec4& theme);
     void DrawCrossEntrances(const ImVec4& theme);
+    void DrawCrossDungeonOptions(const ImVec4& theme);
     nlohmann::json ComposeSettings();
     nlohmann::json FleetBlock() const;
     std::vector<std::string> FleetArguments(const std::string& seed);
@@ -117,6 +117,8 @@ class FleetSaveMenu : public Ship::GuiWindow {
     void KeepLogicChoices();
     void DrawDungeonItemRow(const DungeonItemRow& row);
     void DrawDungeonRewardPlacement();
+    int ChosenEntrance(const EntranceRow& row) const;
+    void ChooseEntrance(const EntranceRow& row, int chosen);
     void DrawEntranceRow(const EntranceRow& row);
     void RememberPoolCoverage(const nlohmann::json& pairs);
     bool IsCoveredByPool(const std::string& game, const std::string& name) const;

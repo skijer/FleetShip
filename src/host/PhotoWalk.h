@@ -129,8 +129,8 @@ class PhotoWalk {
     void CaptureOnceReady(const std::string& active) {
         const nlohmann::json photo =
             mHost.request(Game(), "TestStatus", nlohmann::json::object()).value("photo", nlohmann::json::object());
-        const bool isReady = active == Game() && photo.value("item", std::string{}) == Item() &&
-                             photo.value("ready", false);
+        const bool isReady =
+            active == Game() && photo.value("item", std::string{}) == Item() && photo.value("ready", false);
         const std::optional<FrameCapture::Frame> frame = isReady ? FrameCapture::Grab() : std::nullopt;
         const bool checksMarker = photo.value("marked", false) && mTrustsMarker;
         const bool showsThisRequest = frame && (!checksMarker || ReadMarker(*frame) == mSerial);
@@ -215,7 +215,8 @@ class PhotoWalk {
     }
 
     void Finish() {
-        std::ofstream(mFolder / "photos.json") << nlohmann::json{ { "photos", mPhotos }, { "problems", mProblems } }.dump(1);
+        std::ofstream(mFolder / "photos.json")
+            << nlohmann::json{ { "photos", mPhotos }, { "problems", mProblems } }.dump(1);
         if (mHost.finish) {
             mHost.finish();
         }

@@ -359,7 +359,10 @@ inline RequirednessResult PareDownPlaythrough(const std::string& spoilerJson, co
 
     std::vector<signed char> classified(placements.size(), -1);
 
-    ReplayState empty{ {}, {}, std::vector<char>(placements.size(), 0), !portalGated || mmStart,
+    ReplayState empty{ {},
+                       {},
+                       std::vector<char>(placements.size(), 0),
+                       !portalGated || mmStart,
                        PlaythroughSearch(ootOracle, mmOracle, &QueryReachable) };
     std::vector<ReplayState> baseSpheres;
     std::vector<int> baseSphereOf(placements.size(), -1);
@@ -388,8 +391,7 @@ inline RequirednessResult PareDownPlaythrough(const std::string& spoilerJson, co
     std::map<std::pair<int, std::string>, std::vector<size_t>> copiesByItem;
     auto representative = [&](size_t i) {
         const auto& p = placements[i];
-        return representativeOf.try_emplace({ baseSphereOf[i], static_cast<int>(p.itemGame), p.item }, i)
-            .first->second;
+        return representativeOf.try_emplace({ baseSphereOf[i], static_cast<int>(p.itemGame), p.item }, i).first->second;
     };
     for (size_t i : cand) {
         const size_t first = representative(i);
@@ -420,9 +422,8 @@ inline RequirednessResult PareDownPlaythrough(const std::string& spoilerJson, co
         itemsBySphere.push_back(&copies);
     }
     // Early items go first: what a spare early item unlocks is then settled without a replay of its own.
-    std::stable_sort(itemsBySphere.begin(), itemsBySphere.end(), [&](const auto* a, const auto* b) {
-        return baseSphereOf[a->front()] < baseSphereOf[b->front()];
-    });
+    std::stable_sort(itemsBySphere.begin(), itemsBySphere.end(),
+                     [&](const auto* a, const auto* b) { return baseSphereOf[a->front()] < baseSphereOf[b->front()]; });
     // Beatability is monotone in the items owned, and losing a later copy of an item keeps at least what
     // losing an earlier one does: the required copies are the earliest ones, found by binary search.
     for (const std::vector<size_t>* copiesOfItem : itemsBySphere) {

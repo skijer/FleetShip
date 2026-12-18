@@ -156,7 +156,18 @@ class FleetWorld(World):
         return self.seed["filler"]
 
     def fill_slot_data(self) -> dict[str, Any]:
-        return {"exportId": self.seed["exportId"], "mode": self.seed["mode"]}
+        return {"exportId": self.seed["exportId"], "mode": self.seed["mode"],
+                "item_locations": self._item_locations_elsewhere()}
+
+    def _item_locations_elsewhere(self) -> dict[str, list[list[int]]]:
+        """Where this player's items went in other worlds, so the altars and Ganondorf can name the place."""
+        found: dict[str, list[list[int]]] = {}
+        for location in self.multiworld.get_filled_locations():
+            item = location.item
+            if item.player != self.player or location.player == self.player or location.address is None:
+                continue
+            found.setdefault(item.name, []).append([location.player, location.address])
+        return found
 )PY";
 
 } // namespace
@@ -213,7 +224,7 @@ bool WriteArchipelagoFiles(const std::filesystem::path& folder, const nlohmann::
     const nlohmann::json manifest = { { "game", "Fleet" },
                                       { "version", 7 },
                                       { "compatible_version", 7 },
-                                      { "world_version", "1.0.0" },
+                                      { "world_version", "1.1.0" },
                                       { "minimum_ap_version", "0.6.4" },
                                       { "authors", { "Fleet" } } };
     // The buffers must outlive zip_close, which is when libzip reads them.

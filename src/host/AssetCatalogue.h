@@ -95,13 +95,12 @@ inline std::optional<Image> DecodeTexture(const Fast::Texture& texture) {
             std::memcpy(colour.data(), data + pixel * 4, 4);
         } else if (bitsPerPixel == 16) {
             const uint32_t value = (data[pixel * 2] << 8) | data[pixel * 2 + 1];
-            colour = type == Fast::TextureType::RGBA16bpp
-                         ? std::array<uint8_t, 4>{ Expand(value >> 11, 5), Expand((value >> 6) & 31, 5),
-                                                   Expand((value >> 1) & 31, 5),
-                                                   static_cast<uint8_t>((value & 1) * 255) }
-                         : std::array<uint8_t, 4>{ static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 8),
-                                                   static_cast<uint8_t>(value >> 8),
-                                                   static_cast<uint8_t>(value & 255) };
+            colour =
+                type == Fast::TextureType::RGBA16bpp
+                    ? std::array<uint8_t, 4>{ Expand(value >> 11, 5), Expand((value >> 6) & 31, 5),
+                                              Expand((value >> 1) & 31, 5), static_cast<uint8_t>((value & 1) * 255) }
+                    : std::array<uint8_t, 4>{ static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 8),
+                                              static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 255) };
         } else if (bitsPerPixel == 8) {
             const uint8_t value = data[pixel];
             const bool hasAlpha = type == Fast::TextureType::GrayscaleAlpha8bpp;

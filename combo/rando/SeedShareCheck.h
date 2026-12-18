@@ -43,8 +43,8 @@ inline bool IsHunt(const nlohmann::json& seed) {
 inline std::vector<CwSharedPair> ReadModPairs(const nlohmann::json& seed) {
     std::vector<CwSharedPair> pairs;
     for (const auto& pair : seed.value("modFamilies", nlohmann::json::array())) {
-        pairs.push_back({ pair.value("oot", std::string{}), pair.value("mm", std::string{}),
-                          pair.value("key", std::string{}) });
+        pairs.push_back(
+            { pair.value("oot", std::string{}), pair.value("mm", std::string{}), pair.value("key", std::string{}) });
     }
     return pairs;
 }

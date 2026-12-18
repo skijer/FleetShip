@@ -47,8 +47,8 @@ class ShareWalk {
 
     ShareWalk(std::string source, const nlohmann::json& seed, const nlohmann::json& baseline,
               const std::filesystem::path& logPath, Host host)
-        : mSource(std::move(source)), mTarget(mSource == "oot" ? "mm" : "oot"), mLog(logPath),
-          mHost(std::move(host)), mSnapshot(mHost.settings) {
+        : mSource(std::move(source)), mTarget(mSource == "oot" ? "mm" : "oot"), mLog(logPath), mHost(std::move(host)),
+          mSnapshot(mHost.settings) {
         const std::set<std::string> sourceItems = mHost.items(mSource);
         const std::set<std::string> targetItems = mHost.items(mTarget);
         for (Expectation& expectation : ListExpectations(mSource, seed, baseline)) {
@@ -394,8 +394,8 @@ class ShareWalk {
         mLog << record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << std::endl;
         if (!problem.empty()) {
             mFailures++;
-            std::cout << "[fleet] share walk FAIL " << expectation.item << " -> " << expectation.twin << ": "
-                      << problem << std::endl;
+            std::cout << "[fleet] share walk FAIL " << expectation.item << " -> " << expectation.twin << ": " << problem
+                      << std::endl;
         }
     }
 
@@ -404,8 +404,8 @@ class ShareWalk {
             mFailures++;
             std::cout << "[fleet] share walk aborted: " << reason << std::endl;
         }
-        std::cout << "[fleet] share walk " << mSource << " -> " << mTarget << ": " << mExpectations.size()
-                  << " items, " << mFailures << " failures" << std::endl;
+        std::cout << "[fleet] share walk " << mSource << " -> " << mTarget << ": " << mExpectations.size() << " items, "
+                  << mFailures << " failures" << std::endl;
         mPhase = Phase::Done;
     }
 

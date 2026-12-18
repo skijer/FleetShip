@@ -20,7 +20,7 @@ OOT = "gRandoSettings."
 MM = "gRando.Options."
 MM_MOD = "gRando.ModOptions."
 INFINITE_MODES = range(3)
-FORM_MODS = ("banjo_mask.", "mario_mask.")
+FORM_MODS = ("banjo_tooie_form.pool.banjo_kazooie", "mario_mask.")
 # Their contents are rolled per seed, so only the number of bottles is fixed.
 ROLLED_ITEMS = ("Bottle", "Bombchus", "Deku Nuts", "Deku Sticks")
 CHAINS = {

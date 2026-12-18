@@ -438,7 +438,8 @@ bool EnsureGameInstalls(const fs::path& folder, std::string& oot, std::string& m
 }
 
 namespace {
-constexpr const char* FleetManifestUrl = "https://github.com/skijer/FleetShip/releases/latest/download/fleet-release.json";
+constexpr const char* FleetManifestUrl =
+    "https://github.com/skijer/FleetShip/releases/latest/download/fleet-release.json";
 constexpr const char* FleetInstallFile = "fleet-install.json";
 constexpr const char* FleetStaging = "fleet.updating";
 constexpr const char* ReplacedSuffix = ".old";

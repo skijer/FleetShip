@@ -406,7 +406,11 @@ static void ganondorfHint() {
         hints["hintTextTable"][key] = {
             { "clear", { { "en", "arrows [[1]] sword [[2]]" }, { "de", "[[1]] [[2]]" }, { "fr", "[[1]] [[2]]" } } }
         };
-    auto generated = Generate(42, o.dump(), hints.dump(), m.dump(), json::array(), seed.dump(), {});
+    auto generated = Generate({ .masterSeed = 42,
+                                .ootDump = o.dump(),
+                                .ootHintDump = hints.dump(),
+                                .mmDump = m.dump(),
+                                .spoiler = seed.dump() });
     bool found = false;
     for (const auto& hint : generated["oot"]) {
         if (hint.value("checkName", "") != kGanondorfHintKey)
@@ -417,6 +421,47 @@ static void ganondorfHint() {
               "Ganondorf sword clause resolves the progressive chain location");
     }
     check(found, "Ganondorf hint survives NEI progressive Master Sword");
+}
+static void archipelagoAltarHint() {
+    json o = emptyDump(), m = emptyDump();
+    add(o, "Kokiri's Emerald", 1);
+    add(o, "Light Arrows", 1);
+    add(m, "Junk", 1, false);
+    json seed = { { "oot", { { "Check 0", "Kokiri's Emerald" }, { "Check 1", "archipelago:2:77" } } },
+                  { "mm", json::object() },
+                  { "foreign", json::array() } };
+    json hints = { { "options", { { "totAltarHint", 1 }, { "ganondorfHint", 1 } } },
+                   { "checks", json::array({ { { "name", "Check 0" }, { "area", "Emerald Area" } },
+                                             { { "name", "Check 1" }, { "area", "Foreign Area" } } }) },
+                   { "hintTextTable", json::object() } };
+    for (const char* key : { "RHT_CHILD_ALTAR_STONES", "RHT_GANONDORF_HINT_LA_ONLY" })
+        hints["hintTextTable"][key] = { { "clear", { { "en", "[[1]] / [[2]] / [[3]]" } } } };
+    HintInput input = { .masterSeed = 42,
+                        .ootDump = o.dump(),
+                        .ootHintDump = hints.dump(),
+                        .mmDump = m.dump(),
+                        .spoiler = seed.dump(),
+                        .remoteItemAreas = { { { GAME_OOT, "Goron's Ruby" }, { "Bob's Geo Chest", 3, 900 } },
+                                             { { GAME_OOT, "Light Arrows" }, { "Ann's Boss Room", 4, 901 } } } };
+    auto generated = Generate(input);
+    std::map<std::string, json> byType;
+    for (const auto& hint : generated["oot"])
+        byType[hint.value("type", "")] = hint;
+    check(byType["altarChild"]["messages"][0]["en"].get<std::string>().starts_with(
+              "Emerald Area / Bob's Geo Chest / an unknown place"),
+          "child altar names a reward Archipelago put in another world");
+    check(byType["altarChild"]["targets"] ==
+              json::array({ { { "game", "oot" }, { "check", "Check 0" } }, { { "player", 3 }, { "location", 900 } } }),
+          "child altar announces the rewards it names, here and in other worlds");
+    check(byType["ganondorf"]["messages"][0]["en"].get<std::string>().starts_with("Ann's Boss Room"),
+          "Ganondorf names Light Arrows in another world");
+    check(generated["mm"]["gossipPool"].dump().find("archipelago:") == std::string::npos,
+          "an unnamed item of another player is never hinted");
+
+    input.foreignItems = { { "archipelago:2:77", { "Bob's Hookshot", true } } };
+    generated = Generate(input);
+    check(generated["mm"]["gossipPool"].dump().find("Bob's Hookshot can be found at Foreign Area") != std::string::npos,
+          "another player's progression item on this seed's check is hinted by its name");
 }
 #endif
 static void dynamicModPairs() {
@@ -740,8 +785,8 @@ static void spillSurplusIntoTheOtherGame() {
     configure(o, m);
     const auto spilled = CrossWorldCombinedFill(o.dump(), m.dump(), 1, oot, mm, nullptr, "", OotAccess::ALL_REACHABLE);
     const auto placed = ParseSpoilerPlacements(spilled.spoilerJson);
-    const auto hookshots = std::count_if(placed.begin(), placed.end(),
-                                         [](const CwPlacedItem& p) { return p.item == "Hookshot"; });
+    const auto hookshots =
+        std::count_if(placed.begin(), placed.end(), [](const CwPlacedItem& p) { return p.item == "Hookshot"; });
     check(spilled.success && placed.size() == 5 && hookshots == 3,
           "a game with more non-junk than checks spills into the other game's junk checks");
     m["checks"].erase(0);
@@ -848,6 +893,7 @@ int main() {
 #ifndef COMBO_SHARED_BASELINE
     fillAndCredit();
     ganondorfHint();
+    archipelagoAltarHint();
     goalModes();
     plando();
     ownGameAndSongs();

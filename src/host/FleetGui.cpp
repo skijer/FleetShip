@@ -354,7 +354,9 @@ const std::set<std::string> kRowsDrawnByFleet = { "gRandoSettings.ShuffleKeyRing
                                                   "gRandoSettings.GerudoKeys",
                                                   "gRando.Options.RO_PLACEMENT_STRAY_FAIRIES",
                                                   "gRandoSettings.ShuffleDungeonsEntrances",
+                                                  "gRando.ModOptions.unbound.dungeonShuffle",
                                                   "gRandoSettings.ShuffleBossEntrances",
+                                                  "gRandoSettings.ShuffleOverworldEntrances",
                                                   "gRandoSettings.ShuffleInteriorsEntrances",
                                                   "gRandoSettings.ShuffleGrottosEntrances",
                                                   "gRandoSettings.TriforceHuntTotalPieces",
@@ -365,6 +367,11 @@ constexpr std::string_view kOotWinconCountPrefix = "gRandoSettings.Wincon";
 
 bool IsDrawnByFleet(const std::string& cvar) {
     return kRowsDrawnByFleet.contains(cvar) || cvar.starts_with(kOotWinconCountPrefix);
+}
+
+// Mods also list gameplay settings beside their randomizer options; those belong on the mods' own pages.
+bool IsGameplayOnlyRow(const nlohmann::json& widget) {
+    return widget.value("cvar", "").starts_with("gMods.") || widget.value("name", "") == "Activate Ultrahand";
 }
 
 constexpr std::string_view kMmKeyRingDungeonPrefix = "gRando.ModOptions.mm_keyrings.";
@@ -388,6 +395,8 @@ const std::vector<std::string> kMmRowsOwnedByFleet = { "gRando.Options.RO_SHUFFL
                                                        "Fleet.ComingSoon",
                                                        "Fleet.StartingItems",
                                                        "gRando.Options.RO_SHUFFLE_SONG_SUN" };
+
+constexpr const char* kOotEntranceOptions = "More Entrance Options (Ocarina of Time)";
 
 struct RowPlace {
     const char* page;
@@ -446,17 +455,12 @@ const std::vector<RowRoute>& RowRoutes() {
           .section = "Randomizer",
           .sidebar = "Logic/Access",
           .group = "Entrances",
-          .places = { { "Shuffles", "Entrances" } } },
+          .places = { { "Shuffles", kOotEntranceOptions } } },
         { .game = "oot",
           .section = "Randomizer",
           .sidebar = "Dungeons",
           .cvarPrefix = "gRandoSettings.ShuffleBossSouls",
-          .places = { { "Logic & Access", "Souls" }, { "Enemies", "Options" } } },
-        { .game = "oot",
-          .section = "Randomizer",
-          .sidebar = "Dungeons",
-          .cvarPrefix = "gRandoSettings.GerudoKeys",
-          .places = { { "Logic & Access", "Dungeon Items" }, { "Shuffles", "Keys" } } },
+          .places = { { "Logic & Access", "Souls" } } },
         { .game = "oot",
           .section = "Randomizer",
           .sidebar = "Dungeons",
@@ -466,17 +470,17 @@ const std::vector<RowRoute>& RowRoutes() {
           .section = "Randomizer",
           .sidebar = "Dungeons",
           .group = "Keyrings",
-          .places = { { "Logic & Access", "Key Rings" }, { "Shuffles", "Keys" } } },
+          .places = { { "Logic & Access", "Key Rings" } } },
         { .game = "oot",
           .section = "Randomizer",
           .sidebar = "Dungeons",
           .group = "Master Quest",
-          .places = { { "Logic & Access", "Master Quest" }, { "Shuffles", "Master Quest" } } },
+          .places = { { "Logic & Access", "Master Quest" } } },
         { .game = "oot",
           .section = "Randomizer",
           .sidebar = "Shuffles",
           .cvarPrefix = "gRandoSettings.ShuffleEnemySouls",
-          .places = { { "Logic & Access", "Souls" }, { "Enemies", "Options" } } },
+          .places = { { "Logic & Access", "Souls" } } },
         { .game = "oot",
           .section = "Randomizer",
           .sidebar = "Shuffles",
@@ -539,8 +543,8 @@ const std::vector<RowRoute>& RowRoutes() {
           .section = "Randomizer",
           .sidebar = "Mods",
           .cvarPrefix = "gRandoSettings.Mods.nei.shuffle.",
-          .places = { { "Shuffles", "Extra Items" }, { "Item Pool", "Additional Items" } } },
-        { .game = "oot", .section = "Randomizer", .sidebar = "Mods", .places = { { "Mods", "" } } },
+          .places = { { "Item Pool", "Additional Items" } } },
+        { .game = "oot", .section = "Randomizer", .sidebar = "Mods", .places = { { "Mods", "Ocarina of Time" } } },
         { .game = "oot",
           .section = "Enhancements",
           .sidebar = "Quality of Life",
@@ -623,23 +627,23 @@ const std::vector<RowRoute>& RowRoutes() {
           .section = "Rando",
           .sidebar = "Mods",
           .cvarPrefix = "gRando.ModOptions.mm_keyrings.",
-          .places = { { "Logic & Access", "Key Rings" }, { "Shuffles", "Keys" } } },
+          .places = { { "Logic & Access", "Key Rings" } } },
         { .game = "mm",
           .section = "Rando",
           .sidebar = "Mods",
-          .cvarPrefix = "gRando.ModOptions.unbound.",
-          .places = { { "Shuffles", "Entrances" } } },
+          .cvarPrefix = "gRando.ModOptions.unbound.bossShuffle",
+          .places = { { "Enemies", "Options" } } },
         { .game = "mm",
           .section = "Rando",
           .sidebar = "Mods",
           .cvarPrefix = "gRando.ModOptions.oot.shuffle_",
-          .places = { { "Shuffles", "Extra Items" }, { "Item Pool", "Additional Items" } } },
+          .places = { { "Item Pool", "Additional Items" } } },
         { .game = "mm",
           .section = "Rando",
           .sidebar = "Mods",
           .cvarPrefix = "gRando.ModOptions.oot.slingshot.",
-          .places = { { "Shuffles", "Extra Items" }, { "Item Pool", "Additional Items" } } },
-        { .game = "mm", .section = "Rando", .sidebar = "Mods", .places = { { "Mods", "" } } },
+          .places = { { "Item Pool", "Additional Items" } } },
+        { .game = "mm", .section = "Rando", .sidebar = "Mods", .places = { { "Mods", "Majora's Mask" } } },
     };
     return routes;
 }
@@ -684,19 +688,16 @@ const std::vector<RandomizerPageLayout>& RandomizerPages() {
             { "Key Rings", &FleetSaveMenu::DrawKeyRingCount, 1 } } },
         { "Shuffles",
           nullptr,
-          { "Cross-Game Entrances", "Entrances", "Swords & Shields", "Shuffle Items", "Shops & Merchants", "Check Pool",
-            "Extra Items", "Keys", "Master Quest" },
-          { { "Cross-Game Entrances", &FleetSaveMenu::DrawCrossEntranceRows, 11 },
+          { "Entrances", kOotEntranceOptions, "Swords & Shields", "Shuffle Items", "Shops & Merchants", "Check Pool",
+            "Extra Items" },
+          { { "Entrances", &FleetSaveMenu::DrawCrossEntranceRows, 12 },
             { "Swords & Shields", &FleetSaveMenu::DrawStartingEquipment, 3 } } },
         { "Item Pool", &FleetSaveMenu::DrawItemPoolPage, { "Item Pool", "Additional Items", "Traps" } },
-        { "Enemies",
-          nullptr,
-          { "Options", "Ocarina of Time", "Majora's Mask" },
-          { { "Options", &FleetSaveMenu::DrawBossEntranceRow, 1 } } },
+        { "Enemies", nullptr, { "Options", "Ocarina of Time", "Majora's Mask" } },
         { "Plandomizer", &FleetSaveMenu::DrawPlandomizerPage, {} },
         { "Hints", nullptr, { "Hints", "Static Hints" } },
         { "Tricks/Glitches", nullptr, { "" } },
-        { "Mods", nullptr, { "" } },
+        { "Mods", nullptr, { "Ocarina of Time", "Majora's Mask" } },
     };
     return pages;
 }
@@ -846,7 +847,7 @@ class FleetGui::Menu : public Ship::GuiWindow {
     const RowRoute* FindRoute(const std::string& game, const std::string& section, const std::string& sidebar,
                               const nlohmann::json& widget) const {
         if (widget.value("separator", false) || (game == "mm" && IsMmFrameWidget(widget)) ||
-            IsDrawnByFleet(widget.value("cvar", ""))) {
+            IsDrawnByFleet(widget.value("cvar", "")) || IsGameplayOnlyRow(widget)) {
             return nullptr;
         }
         for (const auto& route : RowRoutes()) {

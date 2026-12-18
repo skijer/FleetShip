@@ -163,6 +163,8 @@ std::shared_ptr<FleetSaveMenu> sSaveMenu;
 std::shared_ptr<FleetGui> sFleetGui;
 bool sOpeningSession = false;
 bool sSessionStartPending = false;
+// Archipelago opens its fixed file before startup; warm the other renderer without entering that save.
+bool sPrewarmingArchipelago = false;
 SettingsSync sSettingsSync;
 int sMode = 0;
 GameIndex sLobbyStart = Oot;
@@ -234,7 +236,7 @@ bool IsComboMode() {
 }
 
 const char* GetSession() {
-    return sSession.Enabled() ? sSession.Description().c_str() : nullptr;
+    return sSession.Enabled() && !sPrewarmingArchipelago ? sSession.Description().c_str() : nullptr;
 }
 
 const char* GetSaveDirectory(const char* game) {
@@ -511,6 +513,14 @@ void RevealArchipelagoHint(const char* game, const char* hintKey) {
     }
 }
 
+bool DeathLinkFrame(const char* game, int phase, bool canKill) {
+    if (!sArchipelago || !sSession.Enabled() || sPrewarmingArchipelago || game == nullptr ||
+        (std::string(game) != "oot" && std::string(game) != "mm") || IndexOf(game) != sActive) {
+        return false;
+    }
+    return sArchipelago->DeathLinkFrame(game, phase, canKill);
+}
+
 void PumpArchipelago() {
     if (!sArchipelago) {
         return;
@@ -641,7 +651,7 @@ void Activate(GameIndex target) {
     if (sMode == 0) {
         sFleetGui->Activate(game.module->Name());
     }
-    if (sSession.Enabled()) {
+    if (sSession.Enabled() && !sPrewarmingArchipelago) {
         sSession.SetActiveGame(game.module->Name());
         if (game.fiber == nullptr ||
             !nlohmann::json::parse(game.module->Request("RuntimeStatus")).value("playing", false)) {
@@ -1672,6 +1682,21 @@ bool IsQuietRun(const Options& options) {
 
 void FrameEnd(const char* game) {
     KeepCrashesQuiet();
+    if (sPrewarmingArchipelago) {
+        // A native frame has run, so the parked game's GameState and drawing resources now exist.
+        const auto services = Ship::GameRegistry::Get(game);
+        if (services == nullptr || services->Resources == nullptr) {
+            return;
+        }
+        sFleetGui->Capture(game);
+        sPrewarmingArchipelago = false;
+        sPendingSwitch.reset();
+        // Keep the original resume game and let its normal startup enter the AP save.
+        std::cout << "[fleet] Archipelago prewarmed " << game << std::endl;
+        Activate(sLobbyStart);
+        Ship::GameRegistry::SetActive(game);
+        return;
+    }
     CatchUpParkedGame(game);
     sSession.CommitIfRequested();
     PumpArchipelago();
@@ -1868,7 +1893,7 @@ bool HasFileSelect() {
 }
 
 bool FileSelect() {
-    if (sOpeningSession) {
+    if (sPrewarmingArchipelago || sOpeningSession) {
         return true;
     }
     if (sSession.Enabled()) {
@@ -1990,6 +2015,9 @@ void* HostFunction(const char* name) {
     }
     if (service == "GoalReached") {
         return reinterpret_cast<void*>(GoalReached);
+    }
+    if (service == "DeathLinkFrame") {
+        return reinterpret_cast<void*>(DeathLinkFrame);
     }
     if (service == "ArchipelagoItems") {
         return reinterpret_cast<void*>(ArchipelagoItems);
@@ -2483,8 +2511,9 @@ int RunFleet(int argc, char* argv[]) {
     if (sMode == 0) {
         sFleetGui->SetLoading("Preparing Fleet...");
     }
+    sPrewarmingArchipelago = sMode == 0 && sArchipelago != nullptr && sArchipelago->IsActive();
     GameFiber::EnterMainThread();
-    Activate(options.start);
+    Activate(sPrewarmingArchipelago ? Other(options.start) : options.start);
     return 0;
 }
 

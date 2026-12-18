@@ -44,4 +44,5 @@ class ApPanel {
     std::array<char, 128> mServer = {};
     std::array<char, 17> mSlot = {};
     std::array<char, 64> mPassword = {};
+    bool mDeathLink = false;
 };

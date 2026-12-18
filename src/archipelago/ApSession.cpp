@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,6 +50,8 @@ ApSession::ApSession(std::filesystem::path folder) : mFolder(std::move(folder)) 
 
 void ApSession::Connect(const ApConnectInfo& info) {
     mInfo = info;
+    mDeathLink = {};
+    mAuthenticated = false;
     mOwnItemNames.clear();
     mOwnLocationNames.clear();
     mLocationIds.clear();
@@ -88,6 +91,7 @@ const std::string& ApSession::Mode() const {
 
 void ApSession::Fail(const std::string& reason) {
     mClient.Stop();
+    mAuthenticated = false;
     mStage = Stage::Failed;
     mStatus = reason;
 }
@@ -97,6 +101,7 @@ void ApSession::Pump(ComboSession* session) {
         return;
     }
     if (mClient.GetStatus() == ApClient::Status::Closed) {
+        mAuthenticated = false;
         if (mStage != Stage::Ready) {
             Fail(mClient.GetError());
             return;
@@ -145,9 +150,56 @@ void ApSession::Handle(const nlohmann::json& command, ComboSession* session) {
         HandleLocationInfo(command);
     } else if (name == "ReceivedItems") {
         HandleReceivedItems(command, session);
+    } else if (name == "Bounced") {
+        HandleBounced(command);
     } else if (name == "PrintJSON") {
         HandlePrint(command);
     }
+}
+
+// Ignore unrelated or malformed bounced packets without breaking the item session.
+void ApSession::HandleBounced(const nlohmann::json& command) {
+    if (!mInfo.deathLink || !mAuthenticated || !command.contains("tags") || !command["tags"].is_array() ||
+        !command.contains("data") || !command["data"].is_object()) {
+        return;
+    }
+    bool isDeathLink = false;
+    for (const auto& tag : command["tags"]) {
+        if (tag == "DeathLink") {
+            isDeathLink = true;
+        }
+    }
+    const auto& data = command["data"];
+    if (!isDeathLink || !data.contains("source") || !data["source"].is_string() || !data.contains("time") ||
+        !data["time"].is_number()) {
+        return;
+    }
+    const auto source = data["source"].get<std::string>();
+    const double time = data["time"].get<double>();
+    if (source == mInfo.slot || !std::isfinite(time) || !mDeathLink.Receive(source, time)) {
+        return;
+    }
+    mMessages.push_back("DeathLink received from " + source);
+}
+
+bool ApSession::DeathLinkFrame(const char* game, int phase, bool canKill) {
+    if (!mInfo.deathLink || !IsActive() || phase < DeathLinkState::Alive || phase > DeathLinkState::Reviving) {
+        return false;
+    }
+    const bool isMm = std::string(game) == "mm";
+    const auto action = mDeathLink.Tick(isMm ? 1 : 0, static_cast<DeathLinkState::Phase>(phase), canKill);
+    if (action == DeathLinkState::Report && mAuthenticated && mClient.GetStatus() == ApClient::Status::Open) {
+        const double time = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        mClient.Send(
+            { { "cmd", "Bounce" },
+              { "tags", nlohmann::json::array({ "DeathLink" }) },
+              { "data",
+                { { "time", time },
+                  { "source", mInfo.slot },
+                  { "cause", mInfo.slot + (isMm ? " died in Majora's Mask." : " died in Ocarina of Time.") } } } });
+        mMessages.push_back("DeathLink sent");
+    }
+    return action == DeathLinkState::Kill;
 }
 
 void ApSession::HandleRoomInfo(const nlohmann::json& command) {
@@ -160,12 +212,13 @@ void ApSession::HandleRoomInfo(const nlohmann::json& command) {
                    { "uuid", Uuid() },
                    { "version", { { "major", 0 }, { "minor", 6 }, { "build", 4 }, { "class", "Version" } } },
                    { "items_handling", kItemsHandling },
-                   { "tags", nlohmann::json::array() },
+                   { "tags", mInfo.deathLink ? nlohmann::json::array({ "DeathLink" }) : nlohmann::json::array() },
                    { "slot_data", true } });
 }
 
 void ApSession::HandleConnected(const nlohmann::json& command, ComboSession* session) {
     mSlot = command.at("slot").get<int>();
+    mAuthenticated = true;
     for (const auto& player : command.value("players", nlohmann::json::array())) {
         mPlayerNames[player.value("slot", 0)] = player.value("alias", player.value("name", std::string{}));
     }

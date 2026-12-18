@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "ApClient.h"
+#include "DeathLinkState.h"
 #include "rando/CrossHints.h"
 
 class ComboSession;
@@ -29,6 +30,7 @@ struct ApConnectInfo {
     std::string server;
     std::string slot;
     std::string password;
+    bool deathLink = false;
 };
 
 // Fleet's side of one Archipelago slot: prepares the session seed before the games start, then trades checks
@@ -50,6 +52,7 @@ class ApSession {
     void ReportGoal();
     // The game showed one of the seed's hints; its places become Archipelago hints for the whole room.
     void RevealHint(const std::string& game, const std::string& hintKey);
+    bool DeathLinkFrame(const char* game, int phase, bool canKill);
     // A session restarted from its last save forgot what arrived since: the server sends every item again.
     void Resynchronize();
     const FleetArchipelagoItem* Items(const std::string& game, uint32_t* count) const;
@@ -58,6 +61,7 @@ class ApSession {
   private:
     void Fail(const std::string& reason);
     void Handle(const nlohmann::json& command, ComboSession* session);
+    void HandleBounced(const nlohmann::json& command);
     void HandleRoomInfo(const nlohmann::json& command);
     void HandleConnected(const nlohmann::json& command, ComboSession* session);
     void HandleLocationInfo(const nlohmann::json& command);
@@ -84,6 +88,8 @@ class ApSession {
     std::string mStatus;
     std::string mSeedName;
     int mSlot = 0;
+    DeathLinkState mDeathLink;
+    bool mAuthenticated = false;
     bool mHasComposed = false;
     bool mIsGoalSent = false;
     double mRetryAt = 0;

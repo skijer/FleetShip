@@ -157,6 +157,10 @@ target_link_libraries(fleet_session_test PRIVATE fleet-rando)
 target_compile_definitions(fleet_session_test PRIVATE NOMINMAX)
 add_test(NAME fleet_session_test COMMAND fleet_session_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+add_executable(fleet_deathlink_test combo/tests/fleet_deathlink_test.cpp)
+target_include_directories(fleet_deathlink_test PRIVATE src/archipelago)
+add_test(NAME fleet_deathlink_test COMMAND fleet_deathlink_test)
+
 add_executable(fleet_seed_job_test src/host/SeedJob.cpp src/host/PoolWorker.cpp combo/tests/fleet_seed_job_test.cpp)
 target_include_directories(fleet_seed_job_test PRIVATE src/host)
 target_link_libraries(fleet_seed_job_test PRIVATE nlohmann_json::nlohmann_json)

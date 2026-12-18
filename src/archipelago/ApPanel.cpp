@@ -42,13 +42,15 @@ void ApPanel::LoadConnection() {
     if (saved.is_object()) {
         CopyInto(mServer, saved.value("server", std::string(mServer.data())));
         CopyInto(mSlot, saved.value("slot", std::string{}));
+        mDeathLink = saved.value("deathLink", false);
     }
 }
 
 void ApPanel::SaveConnection() const {
     std::filesystem::create_directories(ArchipelagoFolder(mFolders.fleet));
     std::ofstream(ArchipelagoFolder(mFolders.fleet) / kConnectionFile)
-        << nlohmann::json{ { "server", mServer.data() }, { "slot", mSlot.data() } }.dump(2);
+        << nlohmann::json{ { "server", mServer.data() }, { "slot", mSlot.data() }, { "deathLink", mDeathLink } }.dump(
+               2);
 }
 
 void ApPanel::ExportSolo(const char* game) {
@@ -187,11 +189,14 @@ int ApPanel::Draw(const ImVec4& theme) {
     ComboRando::ComboMenu_PopInput();
     const ApSession::Stage stage = mSession.GetStage();
     const bool isBusy = stage == ApSession::Stage::Connecting || stage == ApSession::Stage::Preparing;
+    ImGui::BeginDisabled(isBusy);
+    ImGui::Checkbox("DeathLink (requires both game mods)", &mDeathLink);
+    ImGui::EndDisabled();
     ComboRando::ComboMenu_PushButton(theme);
     ImGui::BeginDisabled(!hasSlot || mServer[0] == '\0' || isBusy);
     if (ImGui::Button("Connect and Play", ImVec2(-1, 40))) {
         SaveConnection();
-        mSession.Connect({ mServer.data(), mSlot.data(), mPassword.data() });
+        mSession.Connect({ mServer.data(), mSlot.data(), mPassword.data(), mDeathLink });
     }
     ImGui::EndDisabled();
     if (!mSession.Status().empty()) {
